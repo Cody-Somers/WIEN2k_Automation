@@ -4,8 +4,10 @@ import os
 import shutil
 import subprocess
 import re
+import sys
 from pathlib import Path
 from tempfile import mkstemp
+import traceback
 
 # TODO: Create a function that uses the built in init to see what WIEN2k recommends for input parameters
 # TODO: Create a function that checks for warnings and outputs them to the user
@@ -23,6 +25,7 @@ from tempfile import mkstemp
 # TODO: Make error handling better, so that user can actually see error messages from the terminal.
 # TODO: Think about cluster configuration. bash type shell, planc defaults to...
 # TODO: MAke sure k-point convergence test uses a specific precision level
+# TODO: Find a way to fix the create_new_calc being able to run twice and create new folders without doing anything....
 
 ###################################################################################################################
 """
@@ -100,6 +103,7 @@ class Initialization:
         self.workflow_parameters = {"workflowAction":None, "folder_name":""}
 
         # Update the default arguments with the incoming user set values
+        print("\nStarting New Calculation Initialization...\n")
         print(user_input)
         self.init_lapw_flags.update((i, user_input[i]) for i in self.init_lapw_flags.keys() & user_input.keys())
         self.init_lapw_options.update((i, user_input[i]) for i in self.init_lapw_options.keys() & user_input.keys())
@@ -218,9 +222,14 @@ class Initialization:
     def convert_p1_symmetry(self):
         for j in range(2): # Run through entire process 2 times to ensure all spacegroups are accepted
             for i in range(3): # Run through nearest neighbours 3 times, and use the found structure
-                self.run_terminal_command("x nn 3")
-                shutil.copy(self.case+".struct_nn", self.case+".struct")
-            self.run_terminal_command("x spacegroup") # Accepts the spacegroup found
+                line_count = 0
+                self.run_terminal_command("echo 3 | x nn")
+                with open(self.case+".struct_nn","r") as file:
+                    for line in file:
+                        line_count +=1
+                if line_count > 1:
+                    shutil.copy(self.case+".struct_nn", self.case+".struct")
+            self.run_terminal_command("x sgroup") # Accepts the spacegroup found
             shutil.copy(self.case + ".struct_sgroup", self.case + ".struct")
             self.run_terminal_command("x symmetry") # Accept the symmetry operations
             shutil.copy(self.case + ".struct_st", self.case + ".struct")
@@ -382,7 +391,7 @@ class Initialization:
         atomic_species = self.get_atomic_species()
         print("GENERATING DOS INPUTS")
         print(atomic_species)
-        dos_orbitals = "tot,s,p,d,f"
+        dos_orbitals = "tot,s,p,d,f" #TODO: read from .qtl editor to get the orbitals.
         dos_file_name = "DOS_export"
         self.run_terminal_command(f'mkdir -p {dos_file_name}')
         dos_inputs = f"configure_int_lapw -b total end\nx tetra\nmv {self.case}.dos1 {dos_file_name}/Total.dos\n"
@@ -1017,14 +1026,39 @@ def auto_run(file_name="JupyterCommands.py"):
     # Initialization(rkmax=6.5, kgen=500).main_program()
     with open(file_name, "r") as file:  # Read in Initialization().main_program() commands
         lines = file.readlines()
-    while len(lines) > 0:
-        exec(lines[0])  # Run each command
-        lines.pop(0)  # If command was successful then remove from list. (Assumes will crash if unsuccessful)
-        with open(file_name, "w") as file:  # Update file with reduced list
-            file.writelines(lines)
 
-    if len(lines) == 0:  # All commands ran successfully
-        os.remove(file_name)
+    running_line = 0 # This runs the first line of the script
+    while len(lines) > running_line: # Goes until all successful lines have been read
+        try:
+            exec(lines[running_line])  # Run each command
+            lines.pop(running_line)  # If command was successful then remove from list. (Assumes will crash if unsuccessful)
+        except FileExistsError as e:
+            print(f"An error occurred: {e}")
+            print("Likely an issue of a mismatch between local files and server files. Either manually delete the folder "
+                  "on the server, or clear the command log and run with the overwrite flag. Check that the contents are as expected "
+                  "before deleting.")
+            print("\033[1;31m================== STACK TRACE ===================\033[0m")
+            traceback.print_exc(file=sys.stdout)  # Prints the full, standard traceback directly to stderr
+            print("\033[1;31m=============== END OF STACK TRACE ===============\033[0m")
+            running_line += 1 # Ignore the line that crashed and move on
+        except Exception as e:
+            print(f"An error occurred: {e}")
+            print("\033[1;31m================== STACK TRACE ===================\033[0m")
+            traceback.print_exc(file=sys.stdout)  # Prints the full, standard traceback directly to stderr
+            print("\033[1;31m=============== END OF STACK TRACE ===============\033[0m")
+            running_line += 1 # Ignore the line that crashed and move on
+
+    with open(file_name, "w") as file:  # Update file with reduced list
+        file.writelines(lines)
+
+    if len(lines) != 0:  # All commands did not run successfully
+        print("\n\n\n")
+        print("\033[1;31m====== ERROR IN CALCULATIONS ======\033[0m")
+        print("These commands did not successfully submit complete initialization. Check input parameters, or run again to see what went wrong. "
+              "It might be helpful to clear the command log by reinitializing the class.\n")
+        for line in lines:
+            print(line)
+    return
 
 
 # This will execute when the file is run.

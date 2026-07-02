@@ -4,7 +4,6 @@ import json
 import sys
 from getpass import getpass # Create server connection
 from fabric import Connection # To get python notebook connection to server
-from patchwork.transfers import rsync
 import h5py # To convert to h5
 import chardet # Find Encoding
 import os
@@ -15,10 +14,8 @@ import time # For testing purposes only
 import shutil
 import subprocess
 import ast
-import pexpect
 
 # Necessary python installs
-# pip install patchwork
 # pip install fabric
 
 # So the plan is....
@@ -28,7 +25,10 @@ import pexpect
 # Check if folder number exists. If no, then go for it. If yes, then check defaults. This will have to be initializiation function.
 
 #TODO: Initialize the structure, and then download it, to validate that the structure is good.
-
+#TODO: Find a way to get rid of the initilaizae_server parameters.
+#TODO: Change the numbers to letters
+#TODO: Fix backslash for the windows. PATH????
+#TODO: Find a better cif structure that's formatted properly.
 
 
 ###################################################################################################################
@@ -74,7 +74,7 @@ class JupyterInterface:
         self.server_connection = None
         self.cif_file = cif_file
         if storage_directory is None:
-            self.storage_directory = f"{Path(self.cif_file).stem}_WIEN2k_data"
+            self.storage_directory = Path(self.cif_file).stem
         else:
             self.storage_directory = storage_directory
 
@@ -133,32 +133,32 @@ class JupyterInterface:
                 folder = str(identical_folders[0]) # Only one folder, so choose it by default.
 
             print("Options are: ")
-            print("1) Delete old calculation and overwrite it in the same folder")
-            print("2) Create new calculation in a new folder")
-            print("3) Resubmit job file without altering current parameters")
-            print("4) Cancel and take no effect")
-            calc_decision = input("Enter a number: ")
+            print("a) Delete old calculation and overwrite it in the same folder")
+            print("b) Create new calculation in a new folder")
+            print("c) Resubmit job file without altering current parameters")
+            print("d) Cancel and take no effect")
+            calc_decision = input("Enter a letter: ")
             match calc_decision:
-                case "1": # Delete and start new calc
-                    certain = input("All files in original folder " + folder + " are going to be erased. Are you sure? [y/n]:")
-                    if certain not in ["y", "yes", "Y", "Yes"]:
-                        print("Exiting calculation creation with nothing has been deleted or submitted to server. Please rerun the notebook cell.")
-                        sys.exit(1)
-                    else:
-                        print("Deleting all files in folder " + folder)
-                        shutil.rmtree(folder)
-                        os.makedirs(folder, exist_ok=True)
-                        shutil.copy(self.cif_file, folder)
-                        kwargs.update({"folder_name": folder, "workflowAction": "overwrite"})
-                        print("New folder created in folder " + folder)
-                case "2": # Make a new folder
+                case "a": # Delete and start new calc
+                    # certain = input("All files in original folder " + folder + " are going to be erased. Are you sure? [y/n]:")
+                    #if certain not in ["y", "yes", "Y", "Yes"]:
+                    #    print("Exiting calculation creation with nothing has been deleted or submitted to server. Please rerun the notebook cell.")
+                    #    sys.exit(1)
+                    #else:
+                    print("Deleting all files in folder " + folder)
+                    shutil.rmtree(folder)
+                    os.makedirs(folder, exist_ok=True)
+                    shutil.copy(self.cif_file, folder)
+                    kwargs.update({"folder_name": folder, "workflowAction": "overwrite"})
+                    print("New folder created in folder " + folder)
+                case "b": # Make a new folder
                     folder = make_new_working_folder(self.cif_file, self.storage_directory)
                     kwargs.update({"folder_name": folder, "workflowAction": "create"})
                     print("New folder created in folder " + folder)
-                case "3": # Resubmit, add flag
+                case "c": # Resubmit, add flag
                     kwargs.update({"folder_name": folder, "workflowAction": "resubmit"})
                     print("Resubmitting job file without altering current parameters in folder " + folder)
-                case "4": # Cancel submission
+                case "d": # Cancel submission
                     print(
                         "Exiting calculation creation with nothing has been submitted to server. Please rerun the notebook cell.")
                     sys.exit(1)
@@ -213,7 +213,7 @@ class JupyterInterface:
         else:
             self.server_connection = Connection(self.server_name, connect_kwargs={"key_filename": ssh_key})
 
-    def submit_calculations(self):
+    def submit_calculations(self, working_directory, server_name, ssh_key=None, password=None):
         """
         Puts the list of calculations onto the server, along with python program, then runs it.
 
@@ -221,10 +221,14 @@ class JupyterInterface:
         -------
         Two files onto server, and job submission.
         """
+        with open("JupyterCommands.py", "r") as file:
+            print("Current list of calculations that will be submitted are: ")
+            for line in file:
+                print(line)
+            print("\n\n")
+        self.initialize_server(working_directory, server_name, ssh_key, password)
         if self.server_connection is not None:
             with self.server_connection as c:
-                # run_terminal_command("rsync -pthrvz --rsh='ssh -p 22 ' /Users/cas003/PycharmProjects/JupyterWien2k/TiCv2_WIEN2k_data cas003@plato.usask.ca:/globalhome/cas003/HPC/TestingStuff/TeakTest")
-                # rsync(c, os.getcwd() + "/" + self.storage_directory, self.working_directory,strict_host_keys=False,ssh_opts='pysshpass ssh cas003@plato.usask.ca')
                 c.put(self.cif_file, self.working_directory) # Upload cif file
                 c.put('initialization.py', self.working_directory) # Upload program instructions
                 c.put('JupyterCommands.py', self.working_directory) # Upload calculations to run
@@ -232,8 +236,10 @@ class JupyterInterface:
                 # TODO: Remove jupytercommands from local server after successful upload
                 with c.cd(self.working_directory):
                     c.run('python initialization.py') # Ensure python on cluster
+                    c.get(f"{self.working_directory}/JupyterCommands.py")  # Download failed calculations to run again
         else:
             print("No connection to server")
+
 
     def upload_file(self,filename,overwrite=False):
         """
@@ -278,7 +284,7 @@ class JupyterInterface:
         else:
             print("No connection to server")
 
-    def download_info(self,do_hash=True):
+    def download_info(self,working_directory, server_name, ssh_key, password, do_hash=True):
         """
         Creates a hash table to check if any change occurs since the last download.
         Will download all files that have changes and store them locally.
@@ -294,6 +300,7 @@ class JupyterInterface:
     `   A local folder containing all server folders with case name
         An hdf5 file
         """
+        self.initialize_server(working_directory, server_name, ssh_key, password)
         if self.server_connection is not None:
             with self.server_connection as c:  # This will open and close connection automatically
                 print("Starting download")
