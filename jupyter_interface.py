@@ -128,9 +128,9 @@ class JupyterInterface:
                 print(str(index) + ") " + folder.stem) # Print out list for user to see
             if identical_folder_count > 1:
                 folder_selection = input("Press select a folder to continue: ")
-                folder = str(identical_folders[int(folder_selection)]) # Access folder by index
+                folder = identical_folders[int(folder_selection)] # Access folder by index
             else:
-                folder = str(identical_folders[0]) # Only one folder, so choose it by default.
+                folder = identical_folders[0] # Only one folder, so choose it by default.
 
             print("Options are: ")
             print("a) Delete old calculation and overwrite it in the same folder")
@@ -145,19 +145,19 @@ class JupyterInterface:
                     #    print("Exiting calculation creation with nothing has been deleted or submitted to server. Please rerun the notebook cell.")
                     #    sys.exit(1)
                     #else:
-                    print("Deleting all files in folder " + folder)
+                    print("Deleting all files in folder " + str(folder))
                     shutil.rmtree(folder)
                     os.makedirs(folder, exist_ok=True)
                     shutil.copy(self.cif_file, folder)
-                    kwargs.update({"folder_name": folder, "workflowAction": "overwrite"})
-                    print("New folder created in folder " + folder)
+                    kwargs.update({"folder_name": str(folder), "workflowAction": "overwrite"})
+                    print("New folder created in folder " + str(folder))
                 case "b": # Make a new folder
                     folder = make_new_working_folder(self.cif_file, self.storage_directory)
-                    kwargs.update({"folder_name": folder, "workflowAction": "create"})
-                    print("New folder created in folder " + folder)
+                    kwargs.update({"folder_name": str(folder), "workflowAction": "create"})
+                    print("New folder created in folder " + str(folder))
                 case "c": # Resubmit, add flag
-                    kwargs.update({"folder_name": folder, "workflowAction": "resubmit"})
-                    print("Resubmitting job file without altering current parameters in folder " + folder)
+                    kwargs.update({"folder_name": str(folder), "workflowAction": "resubmit"})
+                    print("Resubmitting job file without altering current parameters in folder " + str(folder))
                 case "d": # Cancel submission
                     print(
                         "Exiting calculation creation with nothing has been submitted to server. Please rerun the notebook cell.")
@@ -167,8 +167,8 @@ class JupyterInterface:
                     sys.exit(1)
         else: # If there are no new instances then just make a new folder
             folder = make_new_working_folder(self.cif_file, self.storage_directory)
-            kwargs.update({"folder_name": folder, "workflowAction": "create"})
-            print("New folder created in folder " + folder)
+            kwargs.update({"folder_name": str(folder), "workflowAction": "create"})
+            print("New folder created in folder " + str(folder))
 
         # This creates the file that will up uploaded to server
         kwargs.update({"cif_file": self.cif_file})
@@ -178,7 +178,7 @@ class JupyterInterface:
             # Initialization(**kwargs).main_program()
             # file.write(f"Initialization(cif_file='{self.cif_file}',{(','.join('{0}={1!r}'.format(k, v) for k, v in kwargs.items()))}).main_program()\n")
             file.write(f"Initialization({kwargs}).main_program()\n")
-        with open(folder + '/' + "output_log.txt", "w") as file:
+        with open(folder / "output_log.txt", "w") as file:
             file.write(f"{kwargs}")
         # return self
 
@@ -539,9 +539,10 @@ def make_new_working_folder(cif_file, storage_directory):
                 folder_name = cif_file_no_extension + '_0' + str(i)
             else:
                 folder_name = cif_file_no_extension + '_' + str(i)
-            os.makedirs(storage_directory + '/' + folder_name, exist_ok=True)
-            shutil.copy(cif_file, storage_directory + '/' + folder_name) # Can also likely be a struct file?
-            return storage_directory + '/' + folder_name
+            path = Path(storage_directory) / folder_name
+            os.makedirs(path, exist_ok=True)
+            shutil.copy(cif_file, path) # Can also likely be a struct file?
+            return path
     print("Have reached maximum number of files (1000 max). Make a new folder with original cif and start again.")
     sys.exit(1)
 
