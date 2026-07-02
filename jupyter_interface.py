@@ -222,10 +222,10 @@ class JupyterInterface:
         Two files onto server, and job submission.
         """
         with open("JupyterCommands.py", "r") as file:
-            print("Current list of calculations that will be submitted are: ")
+            print("Current list of calculations that will be submitted are: \n")
             for line in file:
                 print(line)
-            print("\n\n")
+            print("\n")
         self.initialize_server(working_directory, server_name, ssh_key, password)
         if self.server_connection is not None:
             with self.server_connection as c:
@@ -235,6 +235,7 @@ class JupyterInterface:
 
                 # TODO: Remove jupytercommands from local server after successful upload
                 with c.cd(self.working_directory):
+                    #c.run('python -u initialization.py') #TODO: Give option for unbuffered. More direct, but maybe slower?
                     c.run('python initialization.py') # Ensure python on cluster
                     c.get(f"{self.working_directory}/JupyterCommands.py")  # Download failed calculations to run again
         else:

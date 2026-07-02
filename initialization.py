@@ -98,7 +98,10 @@ class Initialization:
                               "max-ntasks-per-node":32, "max-mem-per-cpu":3.9, "misc":[]}
 
         self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "e_range": (-10.0, 4), "xspec_elements": {},
-                              "accept_spacegroup":False}
+                              "accept_spacegroup":False,
+                              "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
+                              "split":0, "int1":0.5, "int2":0.5
+                              }
 
         self.workflow_parameters = {"workflowAction":None, "folder_name":""}
 
@@ -291,7 +294,7 @@ class Initialization:
         for element, positions in self.get_atomic_species().items():
             if element in self.WIEN2k_inputs["corehole_elements"].keys():
                 print(element, positions)
-                print("THis is the edge " + str(self.WIEN2k_inputs["corehole_elements"][element]))
+                print("This is the edge " + str(self.WIEN2k_inputs["corehole_elements"][element]))
                 for position in positions:
                     new_folder = element + "_" + str(position)
                     os.makedirs(new_folder, exist_ok=True)
@@ -530,37 +533,43 @@ class Initialization:
         -------
         An xspec_export.sh file.
         """
-        # TODO: Add some more checks for valid inputs
-        # TODO: Make this automated? Make lookup table and calculate the orbitals based on what we want.
         with open("xspec_export.sh", 'w') as f:
             f.write(f"#!/bin/bash\n")  # Header
             f.write(f"set -e\n")
-            f.write(f'case_name="{self.case}"\n')
-            # Start creating the atom and orbitals required
-            # Issue is that it is impossible to ask for two orbitals of same element at same time
-            #{"O":"1s","O":"2p"} will default the value to 2p instead of two instances
-            atoms = "("
-            orbitals = "("
-            atomic_species = self.get_atomic_species()
-            for key, value in self.WIEN2k_inputs["xspec_elements"].items():
-                if key not in atomic_species:
-                    print(f"WARNING: {key} not in {atomic_species}")
-                    pass
-                else:
-                    for i in range(len(atomic_species[key])):
-                        atoms += str(atomic_species[key][i]) + " "
-                        orbitals += '"' + str(self.WIEN2k_inputs["xspec_elements"][key]) + '"' + " "
-            atoms += ")"
-            orbitals += ")"
-            f.write(f'atom_list={atoms}\n')
-            f.write(f'orbital_list={orbitals}\n')
-            if self.scf_type == "PlusU" or self.scf_type == "SpinPolar":
-                f.write(f'spin_polarized="True"\n')
+            f.write(f'CASE_NAME="{self.case}"\n')
+
+            if self.init_lapw_flags["-sp"]:
+                f.write('SPIN_POLAR="True"\n')
             else:
-                f.write(f'spin_polarized="False"\n')
-            f.write(f'ABS_FILE_TEMPLATE="{self.case}_ATOM!atom!_ABS"\n')
-            f.write(f'EMIS_FILE_TEMPLATE="{self.case}_ATOM!atom!_EMIS"\n')
-            f.write(f'fermi_file="{self.case}_fermi_energy"')
+                f.write('SPIN_POLAR="False"\n')
+
+            # KEY is the orbital, 1s, 2p etc. VALUE is the element C, N, O etc.
+            atomic_species = self.get_atomic_species()
+            # For the orbital 1s, get all atom elements
+            not_present = ""
+            for orbital, atom_list in self.WIEN2k_inputs["xspec_elements"].items():
+                atoms = f"ATOMS_{orbital}=("
+                atoms_middle = ""
+                for atom in atom_list:
+                    # For each element check if present, but print only once at end
+                    if atom not in atomic_species:
+                        not_present += f"{atom}, "
+                    else:
+                        # For each element, get the individual atomic site position
+                        for i in range(len(atomic_species[atom])):
+                            atoms_middle += f"{atomic_species[atom][i]} "
+                atoms += f"{atoms_middle})"
+                if atoms_middle != "": # In case someone puts a new edge that doesn't exist
+                    f.write(f"{atoms}\n")
+            print(f"WARNING: Xspec Elements {not_present} not in {atomic_species}")
+
+            f.write(f'ABS_RANGE=({self.WIEN2k_inputs["abs_range"][0]} {self.WIEN2k_inputs["abs_range"][1]})\n')
+            f.write(f'EMIS_RANGE=({self.WIEN2k_inputs["emis_range"][0]} {self.WIEN2k_inputs["emis_range"][1]})\n')
+            f.write(f'ABS_Delta={self.WIEN2k_inputs["abs_delta"]}\n')
+            f.write(f'EMIS_Delta={self.WIEN2k_inputs["emis_delta"]}\n')
+            f.write(f'SPLIT={self.WIEN2k_inputs["split"]}\n')
+            f.write(f'INT1={self.WIEN2k_inputs["int1"]}\n')
+            f.write(f'INT2={self.WIEN2k_inputs["int2"]}\n')
             f.write(xspec_file_script_no_header())
         os.system('chmod +x xspec_export.sh')
         return
@@ -634,7 +643,7 @@ class Initialization:
         else:
             command = subprocess.run(args, shell=True, capture_output=True, check=True, text=True, errors=self.errors)
         if not silent:
-            print(command.stdout)  # Print output results for user
+            print(command.stdout,flush=True)  # Print output results for user
 
         # Error handling
         check_error_files()  # Check if case.error files exist, and if they do then exit(1)
@@ -891,62 +900,73 @@ run_SCF
 
 def xspec_file_script_no_header():
     # Holds the information of the xspec script. Reduces number of files that need to be sent to server.
-    # Last updated Jun 28, 2025
+    # Credits to Magnus Meier for creating and Brody Dunlop for updating this script.
+    # Last updated Jul 2, 2026
     xspec = r"""
 ##########
-# END of user parameters
-edge_arr=("1s" "2s" "2p" "3s" "3p" "3d" "4s" "4p" "4d" "4f")
-n_arr=(1 2 2 3 3 3 4 4 4 4)
-l_arr=(0 0 1 0 1 2 0 1 2 3)
+# File naming
+EXPORT_DIR="${CASE_NAME}-xspec"
+# !atom! is the atom number
+ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!-ABS-GS"
+EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!-EMIS-GS"
+BINDING_FILE="${CASE_NAME}_BEs"
+FERMI_FILE="${CASE_NAME}_Fermi"
 
-export_dir="xspec_export"
+#####################################################
 
 # create export directory if not already existing
-mkdir -p $export_dir
+mkdir -p ${EXPORT_DIR}
 
-# Find and separate all of the binding energies for the system
-#BINDING_FILE="binding_energies"
-# 1.ATOM # TODO: Fix the format to get binding energies for different edges. Maybe leave for python h5
-# :1S, 2P, 2PP, 3D, 3DD
-#: > "${export_dir}/${BINDING_FILE}.txt"
-#awk "/:$ORBITAL/ {print}" "$case_name".scfc | tr "-" "\n" | tr "Ry" "\n" | awk "NR%2==0" | awk "NR%2!=0" >> "${export_dir}/${BINDING_FILE}.txt"
-
-
-if [[ "${spin_polarized}" == "True" ]]; then
-  : > "${export_dir}/${fermi_file}up.txt"
-  awk '/:FER/ {print}' "$case_name".scf2up | tr "=" "\n" | awk "NR%2==0" >> "${export_dir}/${fermi_file}up.txt"
-  : > "${export_dir}/${fermi_file}dn.txt"
-  awk '/:FER/ {print}' "$case_name".scf2dn | tr "=" "\n" | awk "NR%2==0" >> "${export_dir}/${fermi_file}dn.txt"
+#make the empty files to store some useful fields
+if [ "${SPIN_POLAR}" == "True" ]; then
+    : > "${EXPORT_DIR}/${FERMI_FILE}up.txt"
+    : > "${EXPORT_DIR}/${FERMI_FILE}dn.txt"
 else
-  : > "${export_dir}/${fermi_file}.txt"
-  awk '/:FER/ {print}' "$case_name".scf2 | tr "=" "\n" | awk "NR%2==0" >> "${export_dir}/${fermi_file}.txt"
+    : > "${EXPORT_DIR}/${FERMI_FILE}.txt"
 fi
+: > "${EXPORT_DIR}/${BINDING_FILE}.txt"
 
-for atom_index in "${!atom_list[@]}"; do
-  # Get the edge that we care about
-  edge_index=999 # value that means it was not assigned properly
-  for i in "${!edge_arr[@]}"; do # The ! is to get the key, without that it just returns the value instead
-    # echo "For each i value: Index: $i, value: ${edge_arr[i]}"
-    if [[ "${edge_arr[i]}" == "${orbital_list[${atom_index}]}" ]]; then
-      # echo "Index: $i, value: ${edge_arr[i]}"
-      edge_index=$i
-      break
-    fi
-  done
-  if [[ "$edge_index" == 999 ]]; then
-    echo "Error in edge assignment"
-    exit 1
-  fi
-  echo "Atom: ${atom_list[atom_index]} and Edge: ${orbital_list[${atom_index}]}"
 
-  #export EMIS spectrum
-  cat > "${case_name}.inxs" <<- EOM
+#getting fermi energy
+if [ "${SPIN_POLAR}" == "True" ]; then
+    awk '/:FER/ {print $NF}' "${CASE_NAME}".scf2up >> "${EXPORT_DIR}/${FERMI_FILE}up.txt"
+    awk '/:FER/ {print $NF}' "${CASE_NAME}".scf2dn >> "${EXPORT_DIR}/${FERMI_FILE}dn.txt"
+else
+    awk '/:FER/ {print $NF}' "${CASE_NAME}".scf2 >> "${EXPORT_DIR}/${FERMI_FILE}.txt"
+fi
+printf "\nGot Fermi Energy\n"
+
+#construct the list of orbitals from the ATOMS_orb variables:
+readarray -t ORBITALS < <(compgen -v ATOMS_ | sed -E 's/.*(.{2})$/\1/')
+printf "Orbitals Found: \n"
+printf '%s ' "${ORBITALS[@]}"
+printf "\n"
+
+#for each orbital specified:
+for ORBITAL in "${ORBITALS[@]}"; do
+    #get the binding energies of that orbital
+    awk '/'":${ORBITAL}"'/ {print $0}' "${CASE_NAME}".scfc >> "${EXPORT_DIR}/${BINDING_FILE}.txt"
+    printf "Got %s Binding Energies\n" "${ORBITAL}"
+# awk '/'":${ORBITAL}"'/ {print $0}' "$CASE_NAME".scfc
+
+#now get the list of atoms to xspec for that orbital
+    declare -A l_values=( ["S"]=0 ["P"]=1 ["D"]=2 ["F"]=3 )
+    temp="ATOMS_${ORBITAL}[@]"
+    ATOMS=("${!temp}")
+    echo "${ATOMS[@]}"
+    n_core="${ORBITAL:0:1}"
+    l_core="${l_values[${ORBITAL:1:1}]}"
+
+    #xspec each atom
+    for ATOM in "${ATOMS[@]}"; do
+        #export EMIS spectrum
+        cat > "${CASE_NAME}.inxs" <<- EOM
 Title:
-${atom_list[atom_index]}         (atom)
-${n_arr[edge_index]}               (n core)
-${l_arr[edge_index]}               (l core)
-0,0.5,0.5	(split, Int1, Int2)
--50,0.02,10	 (EMIN,DE,EMAX in eV)
+${ATOM}         (atom)
+${n_core}               (n core)
+${l_core}                (l core)
+${SPLIT},${INT1},${INT2} (split, Int1, Int2)
+${EMIS_RANGE[0]},${EMIS_Delta},${EMIS_RANGE[1]}  (EMIN,DE,EMAX in eV)
 EMIS            (type of spectrum)
 0.50            (S)
 0.5             (gamma0)
@@ -956,28 +976,29 @@ AUTO            (AUTO or MANually select Energy ranges for broadening)
         -19.9200000000000
         -20.0000000000000
 EOM
-  if [[ "${spin_polarized}" == "True" ]]; then
-    x xspec -up
-    cp "${case_name}.xspecup" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspecup"
-    cp "${case_name}.txspecup" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspecup"
+        printf "Calculating XES (EMIS Spectra)\n"
+        if [ "${SPIN_POLAR}" == "True" ]; then
+            x xspec -up &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspecup" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspecup"
+            cp "${CASE_NAME}.txspecup" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspecup"
+            x xspec -dn &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspecdn" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspecdn"
+            cp "${CASE_NAME}.txspecdn" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspecdn"
+        else
+            x xspec &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspec" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspec"
+            cp "${CASE_NAME}.txspec" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspec"
+        fi
 
-    x xspec -dn
-    cp "${case_name}.xspecdn" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspecdn"
-    cp "${case_name}.txspecdn" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspecdn"
-  else
-    x xspec
-    cp "${case_name}.xspec" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspec"
-    cp "${case_name}.txspec" "${export_dir}/${EMIS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspec"
-  fi
 
-  #export ABS spectrum
-  cat > "${case_name}.inxs" <<- EOM
+        #export ABS spectrum
+        cat > "${CASE_NAME}.inxs" <<- EOM
 Title:
-${atom_list[atom_index]}         (atom)
-${n_arr[edge_index]}              (n core)
-${l_arr[edge_index]}               (l core)
-0,0.5,0.5	(split, Int1, Int2)
--10,0.02,50	 (EMIN,DE,EMAX in eV)
+${ATOM}         (atom)
+${n_core}               (n core)
+${l_core}                (l core)
+${SPLIT},${INT1},${INT2} (split, Int1, Int2)
+${ABS_RANGE[0]},${ABS_Delta},${ABS_RANGE[1]}  (EMIN,DE,EMAX in eV)
 ABS             (type of spectrum)
 0.50            (S)
 0.5             (gamma0)
@@ -987,21 +1008,23 @@ AUTO            (AUTO or MANually select Energy ranges for broadening)
         -19.9200000000000
         -20.0000000000000
 EOM
-  if [[ "${spin_polarized}" == "True" ]]; then
-    x xspec -up
-    cp "${case_name}.xspecup" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspecup"
-    cp "${case_name}.txspecup" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspecup"
-
-   	x xspec -dn
-    cp "${case_name}.xspecdn" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspecdn"
-    cp "${case_name}.txspecdn" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspecdn"
-  else
-    x xspec
-    cp "${case_name}.xspec" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.xspec"
-    cp "${case_name}.txspec" "${export_dir}/${ABS_FILE_TEMPLATE/!atom!/${atom_list[atom_index]}}.txspec"
-  fi
+        printf "Calculating XAS (ABS Spectra)\n"
+        if [ "${SPIN_POLAR}" == "True" ]; then
+            x xspec -up &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspecup" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspecup"
+            cp "${CASE_NAME}.txspecup" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspecup"
+            x xspec -dn &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspecdn" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspecdn"
+            cp "${CASE_NAME}.txspecdn" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspecdn"
+        else
+            x xspec &>> "${EXPORT_DIR}/log.txt"
+            cp "${CASE_NAME}.xspec" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspec"
+            cp "${CASE_NAME}.txspec" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspec"
+        fi
+    
+    printf "FINISHED ATOM %s \n\n" "${ATOM}"
+    done
 done
-
 exit 0
 """
     return xspec
