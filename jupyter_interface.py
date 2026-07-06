@@ -65,6 +65,7 @@ class JupyterInterface:
     """
 
     def __init__(self, cif_file, storage_directory = None):
+        self.local_download_folder = None
         with open("JupyterCommands.py", "w") as file:
             pass
         with open("logbook.txt", "a") as file:#TODO: Actually do something with logbook
@@ -302,24 +303,25 @@ class JupyterInterface:
         An hdf5 file
         """
         self.initialize_server(working_directory, server_name, ssh_key, password)
+        download_path = Path(self.working_directory) / self.storage_directory
+        print(download_path)
         if self.server_connection is not None:
             with self.server_connection as c:  # This will open and close connection automatically
                 print("Starting download")
                 start_time = time.perf_counter()
 
-                c.put('download_info.py', self.working_directory)  # Upload file to compile info on cluster
-                with c.cd(self.working_directory):
+                c.put('download_info.py', str(download_path))  # Upload file to compile info on cluster
+                with c.cd(download_path):
                     c.run(f'python download_info.py {self.cif_file}')
 
                 # Make storage folder locally
-                folder_name = Path(self.cif_file).stem
-                storage_folder = f"StorageFor{folder_name}"
-                Path(storage_folder).mkdir(exist_ok=True)
+                self.local_download_folder = Path(self.storage_directory) / "DownloadFolder"
+                self.local_download_folder.mkdir(exist_ok=True)
 
                 if do_hash:
                     # Make hash table
                     with open("hash_table.txt", "w") as hash_table:
-                        for dirpath, dirnames, files in os.walk(storage_folder):
+                        for dirpath, dirnames, files in os.walk(self.storage_directory):
                             for file in files:
                                 #s = f"{file} + md5({dirpath} + '/' + file"
                                 s = file + md5(dirpath + "/" + file) # Note this is our md5 function to get contents
@@ -331,35 +333,35 @@ class JupyterInterface:
                                 # This allows us to tell if a specific file has changed in contents or name.
 
                                 #print("File" + file + " converted locally with hash " + hash_value)
-                    c.put("hash_table.txt", self.working_directory) # Throw it onto server
+                    c.put("hash_table.txt", str(download_path)) # Throw it onto server
 
                     # Go through the files in DownloadFolder and download whatever has been updated.
-                    with c.cd(self.working_directory):
+                    with c.cd(download_path):
                         c.run(f'find ~+ -type f | grep DownloadFolder > foldernames.txt')
-                        c.get(f"{self.working_directory}/foldernames.txt")
+                        c.get(f"{download_path}/foldernames.txt")
 
                         # On server check to see which files have been changed compared to the ones downloaded locally
-                        c.put("check_file_modified.sh", self.working_directory)
+                        c.put("check_file_modified.sh", str(download_path))
                         c.run('chmod +x check_file_modified.sh')
                         c.run('./check_file_modified.sh')
-                        c.get(f"{self.working_directory}/foldernames_updated.txt")
+                        c.get(f"{download_path}/foldernames_updated.txt")
 
                         # Locally, sort through all the files and find the ones that we want
                         with open("foldernames_updated.txt", 'r') as f:
                             for file_location_server in f:
                                 c.get(file_location_server.strip())
-                                shutil.move(Path(file_location_server.strip()).name, os.path.join(storage_folder,Path(file_location_server.strip()).name))
+                                shutil.move(Path(file_location_server.strip()).name, os.path.join(self.local_download_folder,Path(file_location_server.strip()).name))
                 else: # This will just download all files, without worrying about hash table. In case md5 doesn't exist on cluster
-                    with c.cd(self.working_directory):
+                    with c.cd(download_path):
                         c.run(f'find ~+ -type f | grep DownloadFolder > foldernames.txt') # Get path of files in DownloadFolder
-                        c.get(f"{self.working_directory}/foldernames.txt")
+                        c.get(f"{download_path}/foldernames.txt")
                         # Locally, sort through all the files and find the ones that we want
                         with open("foldernames.txt", 'r') as f:
                             for file_location_server in f:
                                 c.get(file_location_server.strip())
-                                shutil.move(Path(file_location_server.strip()).name,os.path.join(storage_folder, Path(file_location_server.strip()).name)) # Move into storage folder
+                                shutil.move(Path(file_location_server.strip()).name,os.path.join(self.local_download_folder, Path(file_location_server.strip()).name)) # Move into storage folder
 
-                self.convert_to_hdf5(storage_folder)
+                self.convert_to_hdf5(self.local_download_folder)
 
                 end_time = time.perf_counter()
                 elapsed_time = end_time - start_time
@@ -382,7 +384,7 @@ class JupyterInterface:
         An hdf5 file
         """
         # Just go through the parameters and create the dataset based on the name of each of the keys in the dictionary
-        with open(storage_folder+"/parameter_info.json", 'r') as f:
+        with open(Path(storage_folder) / f"{Path(storage_folder).parent.name}_parameter_info.json", 'r') as f:
             data_list = json.load(f)
             for i in range(len(data_list)):
                 # print(data_list[i])
@@ -395,14 +397,14 @@ class JupyterInterface:
         Prints the entire h5 structure to terminal
         """
         try:
-            with h5py.File(Path(self.cif_file).stem + ".hdf5", 'r') as file:
+            with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".hdf5"), 'r') as file:
                 # for name in file:
                 #    print(name)
                 def printname(name):
                     print(name)
                 file.visit(printname)
         except FileNotFoundError:
-            with h5py.File(Path(self.cif_file).stem + ".h5", 'r') as file:
+            with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".h5"), 'r') as file:
                 # for name in file:
                 #    print(name)
                 def printname(name):
@@ -423,7 +425,7 @@ class JupyterInterface:
         New dataset in hdf5 file
         """
         # Only creates a dataset of the information that is actually downloaded from the server. Needs to do that to convert to hdf5
-        with h5py.File(Path(self.cif_file).stem + ".hdf5", 'a') as h5_file: # Main file to store all info
+        with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".hdf5"), 'a') as h5_file: # Main file to store all info
             if dataset_name in h5_file.keys():
                 del h5_file[dataset_name]
                 h5_file.create_dataset(dataset_name, **kwargs)

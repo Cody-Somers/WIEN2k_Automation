@@ -1,4 +1,4 @@
-# Created: 28/04/2026 (Apr 28, 2025)
+# Created: 28/04/2026 (Apr 28, 2026)
 
 import re
 from pathlib import Path
@@ -17,8 +17,8 @@ required_info = {"case_name":None, "rkmax":None, "num_kpoints":None, "emin":None
 # Get the convergence using the analyis function in wien2k.
 
 def gather_info(cif_file):
-    Path("DownloadFolder").mkdir(parents=True, exist_ok=True)
     download_folder = Path("DownloadFolder")
+    download_folder.mkdir(parents=True, exist_ok=True)
     file_storage = []
     foldername = Path(cif_file).stem
     for folder in Path("./").glob(f"{foldername}*"): # This goes through all files that have the cif_file initial in the name
@@ -72,7 +72,7 @@ def gather_info(cif_file):
             file_storage.append(parameters)
     file_storage.sort(key=lambda x: x["case_name"]) # Sort the list of dictionaries based on the case_name
     # print(file_storage)
-    with open(f"{download_folder}/parameter_info.json", "w") as f:
+    with open(f"{download_folder}/{foldername}_parameter_info.json", "w") as f:
         json.dump(file_storage, f, indent=4)
     # row name is the tag, and colmun name is the case_name. then fill in the rest.
 

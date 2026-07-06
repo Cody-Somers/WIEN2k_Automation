@@ -172,10 +172,11 @@ class Initialization:
             # TODO: Have the option, where if no corehole elements are chosen then we run the ground state as normal.
             if self.WIEN2k_inputs["corehole_elements"] != {} and self.WIEN2k_inputs["supercell"] != []: # Up to this point we initialize the structure to get it in the right parameters etc.
                 self.initialize_structure_core_hole() # Creates supercell and then sends it off core holes of each of the elements listed
-            self.create_job_file()              # Creates a job file that is later run by the program to submit to slurm
-            self.create_xspec_file()            # Creates xspec file that is used by run.job to calculate XAS/XES
-            self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
-            # self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
+            else: # Process for regular calculations. The corehole takes in different folder name inputs.
+                self.create_job_file()              # Creates a job file that is later run by the program to submit to slurm
+                self.create_xspec_file()            # Creates xspec file that is used by run.job to calculate XAS/XES
+                self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
+                self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
             self.change_directory("../../")        # Return out of working directory.
 
 
