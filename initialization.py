@@ -18,14 +18,9 @@ import traceback
     # Right now we have commented out two aspects of the code that read the stdout to determine (such as complex)
 # TODO: Give the user the option to upload their own job file instead of our own.
 # TODO: Finish tasks
-# TODO: Make the job submission SBATCH stuff automatic
-# TODO: Create function that finds relationship based on number of cpus and the memory required based on in-eq sites
-    # On top of that, automatically find the ntasks-required for a job script.
 # TODO: Make a new job submission with only a single core that does the DOS and the Xtetra
-# TODO: Make error handling better, so that user can actually see error messages from the terminal.
 # TODO: Think about cluster configuration. bash type shell, planc defaults to...
 # TODO: MAke sure k-point convergence test uses a specific precision level
-# TODO: Find a way to fix the create_new_calc being able to run twice and create new folders without doing anything....
 
 ###################################################################################################################
 """
@@ -97,6 +92,8 @@ class Initialization:
                               "--nodes":None, "--ntasks-per-node":None, "--mem":None, "--time":None,
                               "max-ntasks-per-node":32, "max-mem-per-cpu":3.9, "misc":[]}
 
+        self.job_options = {"scf_type": "Basic","xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
+
         self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "e_range": (-10.0, 4), "xspec_elements": {},
                               "accept_spacegroup":False,
                               "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
@@ -111,36 +108,18 @@ class Initialization:
         self.init_lapw_flags.update((i, user_input[i]) for i in self.init_lapw_flags.keys() & user_input.keys())
         self.init_lapw_options.update((i, user_input[i]) for i in self.init_lapw_options.keys() & user_input.keys())
         self.slurm_options.update((i, user_input[i]) for i in self.slurm_options.keys() & user_input.keys())
+        self.job_options.update((i, user_input[i]) for i in self.job_options.keys() & user_input.keys())
         self.WIEN2k_inputs.update((i, user_input[i]) for i in self.WIEN2k_inputs.keys() & user_input.keys())
         self.workflow_parameters.update((i, user_input[i]) for i in self.workflow_parameters.keys() & user_input.keys())
 
-        # TODO: Convert these parameters below into a dictionary and safely remove their references from program.
         # For initialization
-        encoding_type = None
-        errors = None
-        # For initialization
-        sbatch = None
-        scf_type = "Basic"
-        # Will need to check is -sp flag is set. Add a function for mbj, spin polarized, plus U, and corehole
-        xspec = "True"
-        resubmit = "False"
-        scratch = "$SCRATCH"
-        xspec_config = None
-
+        self.encoding_type = None # Does this need user input?
+        self.errors = None # Does this need user input?
+        # From get_parameters function
         self.number_of_atoms = None
         self.k_points = None
-        if xspec_config is None:
-            xspec_config = []
         self.case = get_current_folder_name()
         self.complex_calc = False
-        self.encoding_type = encoding_type
-        self.errors = errors
-        self.sbatch = sbatch
-        self.scf_type = scf_type
-        self.xspec = xspec # TODO: Make this a check if parameter exists, default to False then
-        self.resubmit = resubmit
-        self.scratch = scratch
-        self.xspec_config = xspec_config
         self.gmax = None
 
         # TODO: Add more info about what each value is, and how it can be changed
@@ -159,7 +138,7 @@ class Initialization:
         """
         if self.workflow_parameters["workflowAction"] == "resubmit":
             self.change_directory(self.workflow_parameters["folder_name"])
-            # self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
+            # self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm #TODO: FIX and turn back on
             self.submit_slurm_job()
             self.change_directory("../")
         else:
@@ -238,6 +217,75 @@ class Initialization:
             self.run_terminal_command("x symmetry") # Accept the symmetry operations
             shutil.copy(self.case + ".struct_st", self.case + ".struct")
 
+    def separate_atom(self, atom_position):
+        """
+
+        Parameters
+        ----------
+        atom_position
+
+        Returns
+        -------
+        atom_position: returns the value of the new atom position that the core electron needs to be removed from.
+
+        """
+        # After supercell the structure will be an a weird format. Convert it to something that is consistent everytime
+        for i in range(3):  # Run through nearest neighbours 3 times, and use the found structure
+            line_count = 0
+            self.run_terminal_command("echo 3 | x nn")
+            with open(self.case + ".struct_nn", "r") as file:
+                for line in file:
+                    line_count += 1
+            if line_count > 1:
+                shutil.copy(self.case + ".struct_nn", self.case + ".struct")
+        self.run_terminal_command("x sgroup")  # Do not accept the spacegroup found or it will reduce the unit cell
+        self.run_terminal_command("x symmetry")  # Accept the symmetry operations
+        shutil.copy(self.case + ".struct_st", self.case + ".struct") # Needed in order to get mult and ATOM properly
+
+        # Edit the struct file
+        with open(self.case+".struct", "r") as file:
+            struct_lines = file.readlines() # Store file in memory to later write it back to output
+
+        # STEP 1: Convert the multiplicity down a step and replace it in the file. KEEP SPACES IDENTICAL
+        # This gets the line number and the contents of that line in a tuple
+        MULT_line = [(num,line) for num, line in enumerate(struct_lines) if "MULT=" in line]
+
+        # Find the decimal value for MULT, then decrement that value if it is greater than 1
+        # This is the case where we need to split off an atom
+        MULT_value = int(re.search(r"\d+", MULT_line[atom_position-1][1]).group())
+
+        if MULT_value == 10: # special condition where a space needs to be added in front of 9 to pad the 10->09 conversion
+            new_MULT_line = re.sub(r"\d+", lambda m: " " + str(int(m.group()) - 1) if int(m.group()) > 1 else str(1), MULT_line[atom_position - 1][1], count=1)
+            MULT_value = re.search(r"\d+", new_MULT_line).group()
+            struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
+            print(new_MULT_line)
+            print(MULT_value)
+        elif MULT_value > 1: # Default case where we need to replace the value
+            new_MULT_line = re.sub(r"\d+", lambda m: str(int(m.group()) - 1) if int(m.group()) > 1 else str(1),MULT_line[atom_position - 1][1], count=1)
+            MULT_value = re.search(r"\d+", new_MULT_line).group()
+            struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
+            print(new_MULT_line)
+            print(MULT_value)
+        elif MULT_value == 1: # This is the case where it is already mult 1, so then we continue as normal without splitting an atom
+            return atom_position
+        else: # This should never be hit, means it found a negative or non-existent mult value
+            exit(1)
+
+        #STEP 2: Take the last atom in the equivalent atoms and move it to end of file
+
+        NPT_line = [(num, line) for num, line in enumerate(struct_lines) if "NPT=" in line]
+
+        # FINAL STEP: Rewrite the output .struct file
+        # Update the struct file with our changes
+        with open(self.case+".struct", "w") as file:
+            file.writelines(struct_lines)
+
+        print(f"NPT String found on lines: {NPT_line[1][0]}")
+        print(f"MULT String found on lines: {MULT_line[atom_position - 1]}")
+
+        # convert_p1_symmetry afterwards
+        return
+
     def initialize_structure_auto(self):
         """
         Performs init_lapw to generate the structure inputs to be ready for job submission.
@@ -286,24 +334,26 @@ class Initialization:
                                   f"echo {self.WIEN2k_inputs['supercell'][2]}; echo {self.WIEN2k_inputs['position_shift'][0]}; echo {self.WIEN2k_inputs['position_shift'][1]}; "
                                   f"echo {self.WIEN2k_inputs['position_shift'][2]}; echo; echo 0; echo 0; echo 0; }} | x supercell")
 
-        electron_config_edges = {"1s": "1,-1,2               ( N,KAPPA,OCCUP)",
-                                 "2s": "2,-1,2               ( N,KAPPA,OCCUP)",
-                                 "2p*":"2, 1,2               ( N,KAPPA,OCCUP)",
-                                 "2p": "2,-2,4               ( N,KAPPA,OCCUP)",
+        electron_config_edges = {"1S": "1,-1,2               ( N,KAPPA,OCCUP)",
+                                 "2S": "2,-1,2               ( N,KAPPA,OCCUP)",
+                                 "2P*":"2, 1,2               ( N,KAPPA,OCCUP)",
+                                 "2P": "2,-2,4               ( N,KAPPA,OCCUP)",
                                  } # TODO: Update this to be the full range
-
-        for element, positions in self.get_atomic_species().items():
-            if element in self.WIEN2k_inputs["corehole_elements"].keys():
-                print(element, positions)
-                print("This is the edge " + str(self.WIEN2k_inputs["corehole_elements"][element]))
-                for position in positions:
-                    new_folder = element + "_" + str(position)
-                    os.makedirs(new_folder, exist_ok=True)
-                    shutil.copy(self.case + "_super.struct", new_folder+'/'+new_folder + ".struct")
-                    self.change_directory(new_folder)
-
-                    self.change_directory("../")
-
+        # This search is looking through the unit cell, not the supercell.
+        for element, positions in self.get_atomic_species().items(): # Go through structure and find the elements, and their positions.
+            for edge in electron_config_edges: # Search if user input an edge described above
+                if edge in self.WIEN2k_inputs["corehole_elements"].keys(): # If edge is found
+                    for element_index in range(len(self.WIEN2k_inputs["corehole_elements"][edge])): # For each of the elements that are specified by that edge
+                        print("These are the elements "+ str(self.WIEN2k_inputs["corehole_elements"][edge][element_index]) +" that go into edge " + edge)
+                        if element in self.WIEN2k_inputs["corehole_elements"][edge][element_index]: # If the element is in our list of actual elements, then make a folder
+                            for position in positions:
+                                new_folder = element + "_" + edge + "_atom" + str(position)
+                                os.makedirs(new_folder, exist_ok=True)
+                                shutil.copy(self.case + "_super.struct", new_folder + '/' + new_folder + ".struct")
+                                self.change_directory(new_folder) # Here is where we work with each structure folder and use the supercell
+                                self.case = new_folder
+                                self.separate_atom(2)
+                                self.change_directory("../")
         return
 
     def prepare_input_files(self):
@@ -348,6 +398,7 @@ class Initialization:
         # Get input parameters provided from the terminal output of the init_lapw command
         # TODO: Check if stopping print to notebook will impact this search
         # TODO: Turn this into a dictionary
+        # TODO: Make this search through the files rather than initialization output...
         for line in initialization.splitlines():
             if "SPACE GROUP DOES NOT CONTAIN INVERSION" in line: # Is this the best check for complex calcs?
                 self.complex_calc = True
@@ -516,10 +567,10 @@ class Initialization:
                     print("No value given for " + key)
 
             #TODO: Update the WIEN2k commands
-            job.write(f'scf_type="{self.scf_type}"\n')
-            job.write(f'xspec="{self.xspec}"\n')
-            job.write(f'resubmit="{self.resubmit}"\n')
-            job.write(f'export SCRATCH {self.scratch}\n')
+            job.write(f'scf_type="{self.job_options["scf_type"]}"\n')
+            job.write(f'xspec="{self.job_options["xspec"]}"\n')
+            job.write(f'resubmit="{self.job_options["resubmit"]}"\n')
+            job.write(f'export SCRATCH {self.job_options["scratch"]}\n')
             job.write(job_file_script_no_header())
 
         with open("run.job", "r") as job:

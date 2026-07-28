@@ -25,10 +25,7 @@ import ast
 # Check if folder number exists. If no, then go for it. If yes, then check defaults. This will have to be initializiation function.
 
 #TODO: Initialize the structure, and then download it, to validate that the structure is good.
-#TODO: Find a way to get rid of the initilaizae_server parameters.
-#TODO: Change the numbers to letters
 #TODO: Fix backslash for the windows. PATH????
-#TODO: Find a better cif structure that's formatted properly.
 
 
 ###################################################################################################################
