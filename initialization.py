@@ -229,7 +229,7 @@ class Initialization:
         atom_position: returns the value of the new atom position that the core electron needs to be removed from.
 
         """
-        # After supercell the structure will be an a weird format. Convert it to something that is consistent everytime
+        # After supercell the structure will be in a weird format. Convert it to something that is consistent everytime
         for i in range(3):  # Run through nearest neighbours 3 times, and use the found structure
             line_count = 0
             self.run_terminal_command("echo 3 | x nn")
@@ -271,9 +271,48 @@ class Initialization:
         else: # This should never be hit, means it found a negative or non-existent mult value
             exit(1)
 
-        #STEP 2: Take the last atom in the equivalent atoms and move it to end of file
+        #STEP 2: Take the last atom in the equivalent atoms and move it to a unique position
 
         NPT_line = [(num, line) for num, line in enumerate(struct_lines) if "NPT=" in line]
+        temp_atom_coords = struct_lines[int(NPT_line[atom_position-1][0]) - 1 : int(NPT_line[atom_position-1][0]) + 4] # Gets the line before/after NPT to get the atom for movement
+        #TODO: At the end make sure to pop the data at the coordinate line. But after so not mess up the indexing
+        print("These are the copy past things" + str(temp_atom_coords))
+
+        ATOM_line = [(num, line) for num, line in enumerate(struct_lines) if "ATOM" in line]
+        padding_width = 8 - len(str(len(ATOM_line)+1)) # This is offset from start before : is reached in line
+        right_side_coords = temp_atom_coords[0].split(":")[1] # Split to get just the right side
+        new_ATOM_line = f"{'ATOM':<{padding_width}}{len(ATOM_line)+1}:{right_side_coords}" # Make a new line with increased atom number. Proper width of 8 between start and :
+        print(" This is the new line " + new_ATOM_line)
+
+        SYMMETRY_line = [num for num, line in enumerate(struct_lines) if "NUMBER OF SYMMETRY OPERATIONS" in line] # This is where we insert the new atom
+        print("This is the line of the symmetry: " + str(SYMMETRY_line[0]))
+
+        struct_lines.insert(int(SYMMETRY_line[0]),new_ATOM_line)
+
+        #STEP 3: Add in a Mult = 1 for the new atom
+        new_MULT_line = re.sub(r"\d+", lambda m: str(1), MULT_line[atom_position - 1][1], count=1)
+        struct_lines.insert(int(SYMMETRY_line[0]+1), new_MULT_line)
+
+        #STEP 4: Copy the element while updating atom name to make it unique
+
+        if len(ATOM_line)+1 > 9:
+            temp_atom_coords[1] = temp_atom_coords[1][:2] + str(len(ATOM_line)+1) + temp_atom_coords[1][4:]
+        else:
+            temp_atom_coords[1] = temp_atom_coords[1][:2] + str(len(ATOM_line)+1) + temp_atom_coords[1][3:]
+
+        struct_lines.insert(int(SYMMETRY_line[0]+2), temp_atom_coords[1]) # Replace updated atom name
+
+        #STEP 5: Copy ROT MATRIX
+
+        struct_lines.insert(int(SYMMETRY_line[0]+3), temp_atom_coords[2])  # Replace updated rot matrix
+        struct_lines.insert(int(SYMMETRY_line[0]+4), temp_atom_coords[3])  # Replace updated rot matrix
+        struct_lines.insert(int(SYMMETRY_line[0]+5), temp_atom_coords[4])  # Replace updated rot matrix
+
+        #STEP 6: Remove the atom from its original position
+        struct_lines.pop(int(NPT_line[atom_position-1][0]) - 1) # This is the line 1 above the NPT for our selected atom.
+
+        #STEP 7: Update inequivalent atoms at top of file
+        struct_lines[1] = re.sub(r"\d+", lambda m: str(int(m.group()) + 1), struct_lines[1], count=1)
 
         # FINAL STEP: Rewrite the output .struct file
         # Update the struct file with our changes
@@ -284,7 +323,7 @@ class Initialization:
         print(f"MULT String found on lines: {MULT_line[atom_position - 1]}")
 
         # convert_p1_symmetry afterwards
-        return
+        return atom_position
 
     def initialize_structure_auto(self):
         """
