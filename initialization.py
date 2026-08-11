@@ -94,7 +94,8 @@ class Initialization:
 
         self.job_options = {"scf_type": "Basic","xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
 
-        self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "e_range": (-10.0, 4), "xspec_elements": {},
+        self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "corehole_amount": 1,
+                              "e_range": (-10.0, 4), "xspec_elements": {},
                               "accept_spacegroup":False,
                               "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
                               "split":0, "int1":0.5, "int2":0.5
@@ -147,6 +148,7 @@ class Initialization:
             if self.WIEN2k_inputs["accept_spacegroup"]:
                 self.convert_p1_symmetry()
             self.initialize_structure_auto()    # Uses the batch command with WIEN2k v23 to auto generate inputs
+            self.change_energy()
             print(self.get_atomic_species())
             # TODO: Have the option, where if no corehole elements are chosen then we run the ground state as normal.
             if self.WIEN2k_inputs["corehole_elements"] != {} and self.WIEN2k_inputs["supercell"] != []: # Up to this point we initialize the structure to get it in the right parameters etc.
@@ -157,8 +159,6 @@ class Initialization:
                 self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
                 self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
             self.change_directory("../../")        # Return out of working directory.
-
-
 
     # Functions interacting with WIEN2k
     def convert_cif_to_struct(self):
@@ -267,7 +267,8 @@ class Initialization:
             print(new_MULT_line)
             print(MULT_value)
         elif MULT_value == 1: # This is the case where it is already mult 1, so then we continue as normal without splitting an atom
-            return atom_position
+            #TODO: Fix this so that it moves the atom to the end of the file.
+            exit(1)
         else: # This should never be hit, means it found a negative or non-existent mult value
             exit(1)
 
@@ -324,6 +325,84 @@ class Initialization:
 
         # convert_p1_symmetry afterwards
         return atom_position
+
+    def remove_electron(self,occupation):
+        new_occupation = decrease_third_value(occupation, self.WIEN2k_inputs["corehole_amount"]) # TODO: Remove the 1 with a user defined for partial core holes
+        # Since we know the removed atom is always in the last position, then we can search reverse order for first
+        # instance of the occupation of that edge. Hardcoded in initialize_structure_core_hole
+        with open(f'{self.case}.inc', 'r') as file:
+            lines = file.readlines()
+        lines.reverse()
+        for i, line in enumerate(lines):
+            if occupation in line:
+                lines[i] = line.replace(occupation, new_occupation)
+                break
+        lines.reverse()
+        with open(f'{self.case}.inc', 'w') as file:
+            file.writelines(lines)
+        return
+
+    def add_background_charge(self):
+        # TODO: Give option for partial core removal
+        originalMix = "MSR1   0.0   YES"
+        replace_mixer = f"MSR1  -{self.WIEN2k_inputs['corehole_amount']}   YES"
+        replace(self.case + ".inm", originalMix, replace_mixer)
+        return
+
+    def change_energy(self):
+        # TODO: Run dstart after changing this file?
+        # Update case.in1_st to increase energy range
+        # TODO: Monitor if this has a significant impact on computation time
+            # If yes then do it after convergence and rerun scf cycle again with increased energy range. lapw1 and lapw2 -qtl
+        default_energy = "4   -9.0       1.5"
+        replace_energy = f"4   {self.WIEN2k_inputs['e_range'][0]}       {self.WIEN2k_inputs['e_range'][1]}"
+        try:
+            replace(self.case + ".in1", default_energy, replace_energy)
+        except:
+            replace(self.case + ".in1c", default_energy, replace_energy)
+
+    def prepare_input_files(self):
+        # This is the prepare input files button from Wien2k
+        shutil.copy(self.case+".in0_st", self.case+".in0") # Copy .in0 file
+        in2_files = [self.case+".in2_ls", self.case+".in2_sy"]
+        if self.complex_calc: # files end with a c to denote complex
+            shutil.copy(self.case + ".in1_st", self.case + ".in1c")
+            # Concatinate the two in2 files
+            with open(self.case + ".in2c", 'wb') as dst:
+                for file in in2_files:
+                    with open(file, 'rb') as src:
+                        shutil.copyfileobj(src, dst)
+
+        else: # These files do not have the c in the name
+            shutil.copy(self.case + ".in1_st", self.case + ".in1")
+            # Concatinate the two in2 files
+            with open(self.case + ".in2", 'wb') as dst:
+                for file in in2_files:
+                    with open(file, 'rb') as src:
+                        shutil.copyfileobj(src, dst)
+
+        shutil.copy(self.case + ".inc_st", self.case + ".inc")
+        shutil.copy(self.case + ".inm_st", self.case + ".inm")
+        shutil.copy(self.case + ".inq_st", self.case + ".inq")
+
+    def get_parameters(self, initialization):
+        # These parameters should only be used for the initialization and creating of structure. These are not saved afterwards
+        # New final parameters are collected by the download info to ensure that there is no external change errors
+        # Get input parameters provided from the terminal output of the init_lapw command
+        # TODO: Check if stopping print to notebook will impact this search
+        # TODO: Turn this into a dictionary
+        # TODO: Make this search through the files rather than initialization output...
+        for line in initialization.splitlines():
+            if "SPACE GROUP DOES NOT CONTAIN INVERSION" in line: # Is this the best check for complex calcs?
+                self.complex_calc = True
+            elif "set RKmax" in line:
+                self.rkmax = line.split()[-1]
+            elif "set GMAX" in line:
+                self.gmax = line.split()[-1]
+            elif "k-points generated" in line:
+                self.k_points = line.split()[0] # This is k-mesh generated lattice
+            elif "Atoms found:" in line:
+                self.number_of_atoms = line.split()[0]
 
     def initialize_structure_auto(self):
         """
@@ -391,64 +470,18 @@ class Initialization:
                                 shutil.copy(self.case + "_super.struct", new_folder + '/' + new_folder + ".struct")
                                 self.change_directory(new_folder) # Here is where we work with each structure folder and use the supercell
                                 self.case = new_folder
-                                self.separate_atom(2)
-                                self.change_directory("../")
+                                self.separate_atom(position) # This removes the atom from its original position and moves to end of file
+                                self.convert_p1_symmetry() # Accepts the found space ground and symmetry. May cause issues if the unit cell is reduced
+                                self.initialize_structure_auto() # This creates all the files needed for us to edit, with the user parameters specified
+                                self.remove_electron(electron_config_edges[edge]) # Remove an electron that matches the occupation found in the orbitals above
+                                self.add_background_charge() # Remove electron from background charge
+                                self.change_energy() # Expand the range for the xspec calculations
+                                self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
+                                self.create_xspec_file()  # Creates xspec file that is used by run.job to calculate XAS/XES
+                                self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
+                                self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
+                                self.change_directory("../") # Return back to original directory to get other core holes
         return
-
-    def prepare_input_files(self):
-        # This is the prepare input files button from Wien2k
-        shutil.copy(self.case+".in0_st", self.case+".in0") # Copy .in0 file
-        in2_files = [self.case+".in2_ls", self.case+".in2_sy"]
-        if self.complex_calc: # files end with a c to denote complex
-            shutil.copy(self.case + ".in1_st", self.case + ".in1c")
-            # Concatinate the two in2 files
-            with open(self.case + ".in2c", 'wb') as dst:
-                for file in in2_files:
-                    with open(file, 'rb') as src:
-                        shutil.copyfileobj(src, dst)
-
-        else: # These files do not have the c in the name
-            shutil.copy(self.case + ".in1_st", self.case + ".in1")
-            # Concatinate the two in2 files
-            with open(self.case + ".in2", 'wb') as dst:
-                for file in in2_files:
-                    with open(file, 'rb') as src:
-                        shutil.copyfileobj(src, dst)
-
-        shutil.copy(self.case + ".inc_st", self.case + ".inc")
-        shutil.copy(self.case + ".inm_st", self.case + ".inm")
-        shutil.copy(self.case + ".inq_st", self.case + ".inq")
-
-    def change_energy(self):
-        # TODO: Run dstart after changing this file?
-        # Update case.in1_st to increase energy range
-        # TODO: Monitor if this has a significant impact on computation time
-            # If yes then do it after convergence and rerun scf cycle again with increased energy range. lapw1 and lapw2 -qtl
-        default_energy = "4   -9.0       1.5"
-        replace_energy = f"4   {self.WIEN2k_inputs['e_range'][0]}       {self.WIEN2k_inputs['e_range'][1]}"
-        try:
-            replace(self.case + ".in1", default_energy, replace_energy)
-        except:
-            replace(self.case + ".in1c", default_energy, replace_energy)
-
-    def get_parameters(self, initialization):
-        # These parameters should only be used for the initialization and creating of structure. These are not saved afterwards
-        # New final parameters are collected by the download info to ensure that there is no external change errors
-        # Get input parameters provided from the terminal output of the init_lapw command
-        # TODO: Check if stopping print to notebook will impact this search
-        # TODO: Turn this into a dictionary
-        # TODO: Make this search through the files rather than initialization output...
-        for line in initialization.splitlines():
-            if "SPACE GROUP DOES NOT CONTAIN INVERSION" in line: # Is this the best check for complex calcs?
-                self.complex_calc = True
-            elif "set RKmax" in line:
-                self.rkmax = line.split()[-1]
-            elif "set GMAX" in line:
-                self.gmax = line.split()[-1]
-            elif "k-points generated" in line:
-                self.k_points = line.split()[0] # This is k-mesh generated lattice
-            elif "Atoms found:" in line:
-                self.number_of_atoms = line.split()[0]
 
     ###################################################################################################################
     # Creating Shell Script Files
@@ -652,7 +685,8 @@ class Initialization:
                 atoms += f"{atoms_middle})"
                 if atoms_middle != "": # In case someone puts a new edge that doesn't exist
                     f.write(f"{atoms}\n")
-            print(f"WARNING: Xspec Elements {not_present} not in {atomic_species}")
+            if not_present != "":
+                print(f"WARNING: Xspec Elements {not_present} not in {atomic_species}")
 
             f.write(f'ABS_RANGE=({self.WIEN2k_inputs["abs_range"][0]} {self.WIEN2k_inputs["abs_range"][1]})\n')
             f.write(f'EMIS_RANGE=({self.WIEN2k_inputs["emis_range"][0]} {self.WIEN2k_inputs["emis_range"][1]})\n')
@@ -663,6 +697,9 @@ class Initialization:
             f.write(f'INT2={self.WIEN2k_inputs["int2"]}\n')
             f.write(xspec_file_script_no_header())
         os.system('chmod +x xspec_export.sh')
+        return
+
+    def create_xspec_file_corehole(self):
         return
 
     ###################################################################################################################
@@ -831,6 +868,31 @@ def replace(source_file_path, pattern, substring):
             target_file.write(line.replace(pattern, substring))
     os.remove(source_file_path)
     shutil.move(target_file_path, source_file_path) # Check that this still functions properly. Else target/source switch
+
+def decrease_third_value(text, amount):
+    # Some AI nonsense to take the string, decrease 3rd value, and return it with the commas and whitespace preserved.
+    parts = re.split(r'([,\s]+)', text)
+
+    # Find the first 3 values (non-separator parts)
+    value_indices = [
+        i for i, part in enumerate(parts)
+        if part and not re.fullmatch(r'[,\s]+', part)
+    ]
+
+    if len(value_indices) < 3:
+        raise ValueError("String must contain at least 3 values")
+
+    i = value_indices[2]
+    value = parts[i]
+
+    # Preserve integer/float nature
+    number = float(value) - amount
+    if number.is_integer() and re.fullmatch(r'[+-]?\d+', value):
+        parts[i] = str(int(number))
+    else:
+        parts[i] = str(number)
+
+    return ''.join(parts)
 
 def find_encoding(args):
     """
