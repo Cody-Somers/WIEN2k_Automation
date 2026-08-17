@@ -8,6 +8,7 @@ import h5py # To convert to h5
 import chardet # Find Encoding
 import os
 from pathlib import Path
+from pathlib import PureWindowsPath
 import re
 import hashlib
 import time # For testing purposes only
@@ -147,13 +148,16 @@ class JupyterInterface:
                     shutil.rmtree(folder)
                     os.makedirs(folder, exist_ok=True)
                     shutil.copy(self.cif_file, folder)
+                    folder = PureWindowsPath(folder).as_posix() # This turns the folder variable into a linux compatible string
                     kwargs.update({"folder_name": str(folder), "workflowAction": "overwrite"})
                     print("New folder created in folder " + str(folder))
                 case "b": # Make a new folder
                     folder = make_new_working_folder(self.cif_file, self.storage_directory)
+                    folder = PureWindowsPath(folder).as_posix()
                     kwargs.update({"folder_name": str(folder), "workflowAction": "create"})
                     print("New folder created in folder " + str(folder))
                 case "c": # Resubmit, add flag
+                    folder = PureWindowsPath(folder).as_posix()
                     kwargs.update({"folder_name": str(folder), "workflowAction": "resubmit"})
                     print("Resubmitting job file without altering current parameters in folder " + str(folder))
                 case "d": # Cancel submission
@@ -165,6 +169,7 @@ class JupyterInterface:
                     sys.exit(1)
         else: # If there are no new instances then just make a new folder
             folder = make_new_working_folder(self.cif_file, self.storage_directory)
+            folder = PureWindowsPath(folder).as_posix()
             kwargs.update({"folder_name": str(folder), "workflowAction": "create"})
             print("New folder created in folder " + str(folder))
 
@@ -176,7 +181,7 @@ class JupyterInterface:
             # Initialization(**kwargs).main_program()
             # file.write(f"Initialization(cif_file='{self.cif_file}',{(','.join('{0}={1!r}'.format(k, v) for k, v in kwargs.items()))}).main_program()\n")
             file.write(f"Initialization({kwargs}).main_program()\n")
-        with open(folder / "output_log.txt", "w") as file:
+        with open(folder + "/output_log.txt", "w") as file:
             file.write(f"{kwargs}")
         # return self
 
@@ -338,7 +343,7 @@ class JupyterInterface:
                         c.get(f"{download_path}/foldernames.txt")
 
                         # On server check to see which files have been changed compared to the ones downloaded locally
-                        c.put("check_file_modified.sh", str(download_path))
+                        c.put("check_file_modified.sh", str(download_path)) #TODO: Replace this with internal to remove download of shell scripts
                         c.run('chmod +x check_file_modified.sh')
                         c.run('./check_file_modified.sh')
                         c.get(f"{download_path}/foldernames_updated.txt")
@@ -522,6 +527,7 @@ def make_new_working_folder(cif_file, storage_directory):
     -------
     A new folder properly named
     """
+    #TODO: Make it so that Corehole activities have a _CH modifier to the name
     cif_file_no_extension = Path(cif_file).stem # Remove the extension
     # Make the new folder with numerical name
     for i in range(0, 1000):

@@ -82,3 +82,43 @@ if len(sys.argv) > 1:
 else:
     print("Usage: python download_info.py <cif_file>")
 
+# AI nonsense
+# To get the files with the extension that we want
+"""
+import os
+
+for root, dirs, files in os.walk("."):
+    for file in files:
+        if file.endswith(".py"):
+            print(os.path.abspath(os.path.join(root, file)))
+"""
+
+
+# To get from our file into their positions
+"""
+result = conn.run(
+    'find / -type f -name "*.py" 2>/dev/null',
+    hide=True
+)
+
+remote_paths = result.stdout.strip().splitlines()
+
+# Download them
+local_dir = "./downloaded_files"
+
+for remote_path in remote_paths:
+    remote_path = remote_path.strip()
+
+    if not remote_path:
+        continue
+
+    local_path = os.path.join(
+        local_dir,
+        remote_path.lstrip("/")
+    )
+
+    os.makedirs(os.path.dirname(local_path), exist_ok=True)
+
+    print(f"Downloading {remote_path} -> {local_path}")
+    conn.get(remote_path, local=local_path)
+    """

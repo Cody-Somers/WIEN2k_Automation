@@ -92,13 +92,14 @@ class Initialization:
                               "--nodes":None, "--ntasks-per-node":None, "--mem":None, "--time":None,
                               "max-ntasks-per-node":32, "max-mem-per-cpu":3.9, "misc":[]}
 
-        self.job_options = {"scf_type": "Basic","xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
+        self.job_options = {"xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
 
         self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "corehole_amount": 1,
                               "e_range": (-10.0, 4), "xspec_elements": {},
                               "accept_spacegroup":False,
                               "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
-                              "split":0, "int1":0.5, "int2":0.5
+                              "split":0, "int1":0.5, "int2":0.5,
+                              "dos_range": (-3, 3), "dos_delta": 0.002,
                               }
 
         self.workflow_parameters = {"workflowAction":None, "folder_name":""}
@@ -256,21 +257,18 @@ class Initialization:
 
         if MULT_value == 10: # special condition where a space needs to be added in front of 9 to pad the 10->09 conversion
             new_MULT_line = re.sub(r"\d+", lambda m: " " + str(int(m.group()) - 1) if int(m.group()) > 1 else str(1), MULT_line[atom_position - 1][1], count=1)
-            MULT_value = re.search(r"\d+", new_MULT_line).group()
-            struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
-            print(new_MULT_line)
-            print(MULT_value)
         elif MULT_value > 1: # Default case where we need to replace the value
             new_MULT_line = re.sub(r"\d+", lambda m: str(int(m.group()) - 1) if int(m.group()) > 1 else str(1),MULT_line[atom_position - 1][1], count=1)
-            MULT_value = re.search(r"\d+", new_MULT_line).group()
-            struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
-            print(new_MULT_line)
-            print(MULT_value)
         elif MULT_value == 1: # This is the case where it is already mult 1, so then we continue as normal without splitting an atom
             #TODO: Fix this so that it moves the atom to the end of the file.
             exit(1)
         else: # This should never be hit, means it found a negative or non-existent mult value
             exit(1)
+
+        MULT_value = re.search(r"\d+", new_MULT_line).group()
+        struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
+        print(new_MULT_line)
+        print(MULT_value)
 
         #STEP 2: Take the last atom in the equivalent atoms and move it to a unique position
 
@@ -327,7 +325,7 @@ class Initialization:
         return atom_position
 
     def remove_electron(self,occupation):
-        new_occupation = decrease_third_value(occupation, self.WIEN2k_inputs["corehole_amount"]) # TODO: Remove the 1 with a user defined for partial core holes
+        new_occupation = decrease_third_value(occupation, self.WIEN2k_inputs["corehole_amount"])
         # Since we know the removed atom is always in the last position, then we can search reverse order for first
         # instance of the occupation of that edge. Hardcoded in initialize_structure_core_hole
         with open(f'{self.case}.inc', 'r') as file:
@@ -343,14 +341,12 @@ class Initialization:
         return
 
     def add_background_charge(self):
-        # TODO: Give option for partial core removal
         originalMix = "MSR1   0.0   YES"
         replace_mixer = f"MSR1  -{self.WIEN2k_inputs['corehole_amount']}   YES"
         replace(self.case + ".inm", originalMix, replace_mixer)
         return
 
     def change_energy(self):
-        # TODO: Run dstart after changing this file?
         # Update case.in1_st to increase energy range
         # TODO: Monitor if this has a significant impact on computation time
             # If yes then do it after convergence and rerun scf cycle again with increased energy range. lapw1 and lapw2 -qtl
@@ -470,6 +466,7 @@ class Initialization:
                                 shutil.copy(self.case + "_super.struct", new_folder + '/' + new_folder + ".struct")
                                 self.change_directory(new_folder) # Here is where we work with each structure folder and use the supercell
                                 self.case = new_folder
+                                self.slurm_options["--job-name"] = self.case
                                 self.separate_atom(position) # This removes the atom from its original position and moves to end of file
                                 self.convert_p1_symmetry() # Accepts the found space ground and symmetry. May cause issues if the unit cell is reduced
                                 self.initialize_structure_auto() # This creates all the files needed for us to edit, with the user parameters specified
@@ -477,7 +474,7 @@ class Initialization:
                                 self.add_background_charge() # Remove electron from background charge
                                 self.change_energy() # Expand the range for the xspec calculations
                                 self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
-                                self.create_xspec_file()  # Creates xspec file that is used by run.job to calculate XAS/XES
+                                self.create_xspec_file(edge = edge, element = element)  # Creates xspec file that is used by run.job to calculate XAS/XES
                                 self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
                                 self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
                                 self.change_directory("../") # Return back to original directory to get other core holes
@@ -514,25 +511,21 @@ class Initialization:
         -------
         A dos_export.sh file
         """
-        #TODO: Turn off broadening on the dos
-        atomic_species = self.get_atomic_species()
-        print("GENERATING DOS INPUTS")
-        print(atomic_species)
-        dos_orbitals = "tot,s,p,d,f" #TODO: read from .qtl editor to get the orbitals.
-        dos_file_name = "DOS_export"
-        self.run_terminal_command(f'mkdir -p {dos_file_name}')
-        dos_inputs = f"configure_int_lapw -b total end\nx tetra\nmv {self.case}.dos1 {dos_file_name}/Total.dos\n"
-        for key, value in atomic_species.items():
-            print(f"Key: {key}, Value: {value}")
-            for i in range(len(value)):
-                dos_inputs += f"configure_int_lapw -b {value[i]} {dos_orbitals} end\nx tetra\nmv {self.case}.dos1 {dos_file_name}/{self.case}_Atom{value[i]}.dos\n"
-        with open("dos_export.sh", 'w') as f:
-            f.write("#!/bin/bash\nset -e\n")
-            f.write(dos_inputs)
-            os.system('chmod +x dos_export.sh')
-
-            #TODO: Make sure the Emin and Emax are a specified value in the nDOS calc .int file.
-            # -20 to 20
+        with open("dos_export.sh", "w") as dos:
+            dos.write("#!/bin/bash\n")
+            dos.write("set -e\n")
+            dos.write("#setopt KSH_ARRAYS\n")
+            dos.write(f'CASE_NAME={self.case}\n')
+            if self.init_lapw_flags["-sp"]:
+                dos.write('SPIN_POLAR="True"\n')
+            else:
+                dos.write('SPIN_POLAR="False"\n')
+            dos.write('EXPORT_DIR="${CASE_NAME}_dos"\n')
+            dos.write('DOS_CASES_PER_CALL=40\n')
+            dos.write(f'DOS_RANGE=({self.WIEN2k_inputs["dos_range"][0]} {self.WIEN2k_inputs["dos_range"][1]})\n')
+            dos.write(f'DOS_DELTA={self.WIEN2k_inputs["dos_delta"]}\n')
+            dos.write(dos_file_script_no_header())
+        os.system('chmod +x dos_export.sh')
 
     def create_job_file(self):
         """
@@ -639,7 +632,11 @@ class Initialization:
                     print("No value given for " + key)
 
             #TODO: Update the WIEN2k commands
-            job.write(f'scf_type="{self.job_options["scf_type"]}"\n')
+            #TODO: Find out why the Spin Polar calcs are not going through
+            if self.init_lapw_flags["-sp"]:
+                job.write('scf_type="Spin_Polar"\n')
+            else:
+                job.write('scf_type="Basic"\n')
             job.write(f'xspec="{self.job_options["xspec"]}"\n')
             job.write(f'resubmit="{self.job_options["resubmit"]}"\n')
             job.write(f'export SCRATCH {self.job_options["scratch"]}\n')
@@ -649,7 +646,7 @@ class Initialization:
             for i in range(20):
                 print(job.readline())
 
-    def create_xspec_file(self):
+    def create_xspec_file(self, edge = None, element = None):
         """
         Creates a .sh script that will be run to generate the x-ray spectra after job submission completes successfully.
 
@@ -671,20 +668,26 @@ class Initialization:
             atomic_species = self.get_atomic_species()
             # For the orbital 1s, get all atom elements
             not_present = ""
-            for orbital, atom_list in self.WIEN2k_inputs["xspec_elements"].items():
-                atoms = f"ATOMS_{orbital}=("
-                atoms_middle = ""
-                for atom in atom_list:
-                    # For each element check if present, but print only once at end
-                    if atom not in atomic_species:
-                        not_present += f"{atom}, "
-                    else:
-                        # For each element, get the individual atomic site position
-                        for i in range(len(atomic_species[atom])):
-                            atoms_middle += f"{atomic_species[atom][i]} "
-                atoms += f"{atoms_middle})"
-                if atoms_middle != "": # In case someone puts a new edge that doesn't exist
-                    f.write(f"{atoms}\n")
+
+            if edge is not None and element is not None: # Case where we only want a single xspec that contains the corehole
+                atoms = f"ATOMS_{edge}=({atomic_species[element][-1]} )" # Gets last atom number of that specified element, for the specified edge
+                f.write(f"{atoms}\n")
+            else: # This is the case with no corehole calcs
+                for orbital, atom_list in self.WIEN2k_inputs["xspec_elements"].items():
+                    atoms = f"ATOMS_{orbital}=("
+                    atoms_middle = ""
+                    for atom in atom_list:
+                        # For each element check if present, but print only once at end
+                        if atom not in atomic_species:
+                            not_present += f"{atom}, "
+                        else:
+                            # For each element, get the individual atomic site position
+                            for i in range(len(atomic_species[atom])):
+                                atoms_middle += f"{atomic_species[atom][i]} "
+                    atoms += f"{atoms_middle})"
+                    if atoms_middle != "": # In case someone puts a new edge that doesn't exist
+                        f.write(f"{atoms}\n")
+
             if not_present != "":
                 print(f"WARNING: Xspec Elements {not_present} not in {atomic_species}")
 
@@ -695,11 +698,25 @@ class Initialization:
             f.write(f'SPLIT={self.WIEN2k_inputs["split"]}\n')
             f.write(f'INT1={self.WIEN2k_inputs["int1"]}\n')
             f.write(f'INT2={self.WIEN2k_inputs["int2"]}\n')
+
+            #This deals with the naming scheme for the corehole atoms
+            # Can be put back in the no_header file, but this allows for access to change file inputs and outputs later
+            f.write('##########')
+            f.write('# File naming')
+            f.write('EXPORT_DIR = "${CASE_NAME}_xspec"')
+            f.write('# !atom! is the atom number')
+            if self.WIEN2k_inputs["corehole_elements"] != {}:
+                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS_CH"')
+                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS_CH"')
+            else:
+                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS"')
+                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS"')
+            f.write('BINDING_FILE = "${CASE_NAME}_BEs"')
+            f.write('FERMI_FILE = "${CASE_NAME}_Fermi"')
+            f.write('#####################################################')
+
             f.write(xspec_file_script_no_header())
         os.system('chmod +x xspec_export.sh')
-        return
-
-    def create_xspec_file_corehole(self):
         return
 
     ###################################################################################################################
@@ -937,7 +954,7 @@ done < tempproclist
 { echo "granularity:1"; echo "extrafine:1"; echo ' '; }  >>.machines
 
 ##Create .processes (idk why this is here tbh)
-x lapw1 -p -d >&/dev/null
+#x lapw1 -p -d >&/dev/null
 #lapw1para_lapw lapw1.def
 
 
@@ -1054,19 +1071,8 @@ run_SCF
 def xspec_file_script_no_header():
     # Holds the information of the xspec script. Reduces number of files that need to be sent to server.
     # Credits to Magnus Meier for creating and Brody Dunlop for updating this script.
-    # Last updated Jul 2, 2026
+    # Last updated Aug 12, 2026
     xspec = r"""
-##########
-# File naming
-EXPORT_DIR="${CASE_NAME}-xspec"
-# !atom! is the atom number
-ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!-ABS-GS"
-EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!-EMIS-GS"
-BINDING_FILE="${CASE_NAME}_BEs"
-FERMI_FILE="${CASE_NAME}_Fermi"
-
-#####################################################
-
 # create export directory if not already existing
 mkdir -p ${EXPORT_DIR}
 
@@ -1130,17 +1136,18 @@ AUTO            (AUTO or MANually select Energy ranges for broadening)
         -20.0000000000000
 EOM
         printf "Calculating XES (EMIS Spectra)\n"
+        temp="${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecup" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspecup"
-            cp "${CASE_NAME}.txspecup" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspecup"
+            cp "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
+            cp "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecdn" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspecdn"
-            cp "${CASE_NAME}.txspecdn" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspecdn"
+            cp "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
+            cp "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspec" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.xspec"
-            cp "${CASE_NAME}.txspec" "${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}.txspec"
+            cp "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
+            cp "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
 
 
@@ -1162,17 +1169,18 @@ AUTO            (AUTO or MANually select Energy ranges for broadening)
         -20.0000000000000
 EOM
         printf "Calculating XAS (ABS Spectra)\n"
+        temp="${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecup" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspecup"
-            cp "${CASE_NAME}.txspecup" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspecup"
+            cp "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
+            cp "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecdn" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspecdn"
-            cp "${CASE_NAME}.txspecdn" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspecdn"
+            cp "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
+            cp "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspec" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.xspec"
-            cp "${CASE_NAME}.txspec" "${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}.txspec"
+            cp "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
+            cp "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
     
     printf "FINISHED ATOM %s \n\n" "${ATOM}"
@@ -1181,6 +1189,75 @@ done
 exit 0
 """
     return xspec
+
+
+def dos_file_script_no_header():
+    # Brody Dunlop
+    # Updated Aug 17, 2026
+    dos = r"""
+    # create export directory if not already existing
+mkdir -p $EXPORT_DIR
+
+if [ "$SPIN_POLAR" == "True" ]; then
+    # get number of atoms
+    NAT=$(awk -F'NAT= ' '{print $2}' "$CASE_NAME".qtlup | awk '{print $1}')
+    # create array of number of dos cases for the atoms
+    NDOSarr=()
+    while IFS= read -r line; do
+        NDOSarr+=("$line")
+    done < <(awk '/JATOM /{print $NF}' "$CASE_NAME".qtlup | awk -F, '{print NF}')
+else
+        # get number of atoms
+    NAT=$(awk -F'NAT= ' '{print $2}' "$CASE_NAME".qtl | awk '{print $1}')
+    # create array of number of dos cases for the atoms
+    NDOSarr=()
+    while IFS= read -r line; do
+        NDOSarr+=("$line")
+    done < <(awk '/JATOM /{print $NF}' "$CASE_NAME".qtl | awk -F, '{print NF}')
+fi
+# count total number of dos cases
+NDOScols=0
+for i in "${NDOSarr[@]}"; do
+    ((NDOScols += i))
+done
+# Calculate the number of tetra calls needed, and make the dos column input for the .int
+NTetraCalls=$(( (NDOScols / DOS_CASES_PER_CALL) + 1 ))
+DOScols=()
+for ATOM in $(seq 1 ${NAT}); do
+    for DOStype in $(seq 1 ${NDOSarr[$ATOM - 1]}); do
+        echo "$ATOM $DOStype"
+        DOScols+=( "$ATOM $DOStype" )
+    done
+done
+# Loop to make the .int file, call tetra, move results to folder, and repeat for N Calls
+for CALL in $(seq 1 ${NTetraCalls}); do
+    start=$(( ($CALL - 1) * ${DOS_CASES_PER_CALL} ))
+    stop1=$(( ($CALL) * ${DOS_CASES_PER_CALL} - 1 ))
+    stop=$(( stop1 < (NDOScols - 1) ? stop1 : (NDOScols - 1) ))
+    NDOScases=$(( stop - start + 1 ))
+    cat > "${CASE_NAME}.int" <<- EOM
+${CASE_NAME} call ${CALL}             #Title
+${DOS_RANGE[0]} ${DOS_DELTA} ${DOS_RANGE[1]} 0.000   #Emin, DE, Emax, Gauss-Broad
+  ${NDOScases}   N                    #Number of DOS-cases,G/L/B broadening (Ry)
+EOM
+    for col in $(seq $start $stop); do
+        cat >> "${CASE_NAME}.int" <<- EOM
+${DOScols[$col]}
+EOM
+    done
+    cp "${CASE_NAME}.int" "${EXPORT_DIR}/${CASE_NAME}.int_${CALL}"
+    if [ "$SPIN_POLAR" == "True" ]; then
+        x tetra -up &>> "${EXPORT_DIR}/log.txt"
+        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+        x tetra -dn &>> "${EXPORT_DIR}/log.txt"
+        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+    else
+        x tetra &>> "${EXPORT_DIR}/log.txt"
+        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+    fi
+done
+    """
+    return dos
 
 ###################################################################################################################
 # Function that actually starts the program
