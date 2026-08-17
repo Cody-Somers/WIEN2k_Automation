@@ -701,19 +701,19 @@ class Initialization:
 
             #This deals with the naming scheme for the corehole atoms
             # Can be put back in the no_header file, but this allows for access to change file inputs and outputs later
-            f.write('##########')
-            f.write('# File naming')
-            f.write('EXPORT_DIR = "${CASE_NAME}_xspec"')
-            f.write('# !atom! is the atom number')
+            f.write('##########\n')
+            f.write('# File naming\n')
+            f.write('EXPORT_DIR = "${CASE_NAME}_xspec"\n')
+            f.write('# !atom! is the atom number\n')
             if self.WIEN2k_inputs["corehole_elements"] != {}:
-                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS_CH"')
-                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS_CH"')
+                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS_CH"\n')
+                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS_CH"\n')
             else:
-                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS"')
-                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS"')
-            f.write('BINDING_FILE = "${CASE_NAME}_BEs"')
-            f.write('FERMI_FILE = "${CASE_NAME}_Fermi"')
-            f.write('#####################################################')
+                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS"\n')
+                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS"\n')
+            f.write('BINDING_FILE = "${CASE_NAME}_BEs"\n')
+            f.write('FERMI_FILE = "${CASE_NAME}_Fermi"\n')
+            f.write('#####################################################\n')
 
             f.write(xspec_file_script_no_header())
         os.system('chmod +x xspec_export.sh')
@@ -954,7 +954,7 @@ done < tempproclist
 { echo "granularity:1"; echo "extrafine:1"; echo ' '; }  >>.machines
 
 ##Create .processes (idk why this is here tbh)
-#x lapw1 -p -d >&/dev/null
+x lapw1 -p -d >&/dev/null
 #lapw1para_lapw lapw1.def
 
 
