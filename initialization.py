@@ -158,7 +158,7 @@ class Initialization:
                 self.create_job_file()              # Creates a job file that is later run by the program to submit to slurm
                 self.create_xspec_file()            # Creates xspec file that is used by run.job to calculate XAS/XES
                 self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
-                self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
+                #self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
             self.change_directory("../../")        # Return out of working directory.
 
     # Functions interacting with WIEN2k
@@ -476,7 +476,7 @@ class Initialization:
                                 self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
                                 self.create_xspec_file(edge = edge, element = element)  # Creates xspec file that is used by run.job to calculate XAS/XES
                                 self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
-                                self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
+                                #self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
                                 self.change_directory("../") # Return back to original directory to get other core holes
         return
 
@@ -703,16 +703,16 @@ class Initialization:
             # Can be put back in the no_header file, but this allows for access to change file inputs and outputs later
             f.write('##########\n')
             f.write('# File naming\n')
-            f.write('EXPORT_DIR = "${CASE_NAME}_xspec"\n')
+            f.write('EXPORT_DIR="${CASE_NAME}_xspec"\n')
             f.write('# !atom! is the atom number\n')
             if self.WIEN2k_inputs["corehole_elements"] != {}:
-                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS_CH"\n')
-                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS_CH"\n')
+                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_ABS_CH"\n')
+                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_EMIS_CH"\n')
             else:
-                f.write('ABS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_ABS"\n')
-                f.write('EMIS_FILE_TEMPLATE = "${CASE_NAME}_!atom!_!edge!_EMIS"\n')
-            f.write('BINDING_FILE = "${CASE_NAME}_BEs"\n')
-            f.write('FERMI_FILE = "${CASE_NAME}_Fermi"\n')
+                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_ABS"\n')
+                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_EMIS"\n')
+            f.write('BINDING_FILE="${CASE_NAME}_BEs"\n')
+            f.write('FERMI_FILE="${CASE_NAME}_Fermi"\n')
             f.write('#####################################################\n')
 
             f.write(xspec_file_script_no_header())

@@ -208,13 +208,13 @@ class JupyterInterface:
         if ssh_key is None:
             if password is None:
                 password = getpass('Enter the password for %s: ' % self.server_name)
-                self.server_connection = Connection(self.server_name, connect_kwargs={"password": password})
+                self.server_connection = Connection(self.server_name, connect_kwargs={"password": password}, connect_timeout=20)
             else:
-                self.server_connection = Connection(self.server_name, connect_kwargs={"password": password})
+                self.server_connection = Connection(self.server_name, connect_kwargs={"password": password},connect_timeout=20)
         elif ssh_key is True:
-            self.server_connection = Connection(self.server_name)
+            self.server_connection = Connection(self.server_name,connect_timeout=20)
         else:
-            self.server_connection = Connection(self.server_name, connect_kwargs={"key_filename": ssh_key})
+            self.server_connection = Connection(self.server_name, connect_kwargs={"key_filename": ssh_key},connect_timeout=20)
 
     def submit_calculations(self, working_directory, server_name, ssh_key=None, password=None):
         """
@@ -289,6 +289,30 @@ class JupyterInterface:
             print("No connection to server")
 
     def download_info(self,working_directory, server_name, ssh_key, password, do_hash=True):
+        self.initialize_server(working_directory, server_name, ssh_key, password)
+        if self.server_connection is not None:
+            with self.server_connection as c:  # This will open and close connection automatically
+                print("Starting download")
+                start_time = time.perf_counter()
+                # Put data collection script on server
+                c.put('download_info.py', self.working_directory)
+                with c.cd(self.working_directory):
+                    c.run(f'python download_info.py {self.cif_file}') # Outputs file paths into a file
+                    c.get(f"{self.working_directory}/download_{self.cif_file.partition('.')[0]}.txt")
+                    # Go through all the paths in the file, create directory, then download
+                    with open(f"download_{self.cif_file.partition('.')[0]}.txt", "r") as f:
+                        for remote_path in f:
+                            local_path = os.path.join("./",remote_path)
+                            os.makedirs(os.path.dirname(local_path),exist_ok=True)
+                            c.get(f"{self.working_directory}/{remote_path.strip()}",local_path)
+                            
+                end_time = time.perf_counter()
+                elapsed_time = end_time - start_time
+                print(f"Execution time: {elapsed_time:.4f} seconds")
+                print("Download Complete")
+        return
+
+    def download_info2(self,working_directory, server_name, ssh_key, password, do_hash=True):
         """
         Creates a hash table to check if any change occurs since the last download.
         Will download all files that have changes and store them locally.

@@ -76,49 +76,17 @@ def gather_info(cif_file):
         json.dump(file_storage, f, indent=4)
     # row name is the tag, and colmun name is the case_name. then fill in the rest.
 
+file_extensions = {".py", ".xspec", ".scfc", ".struct", ".in1", ".in1c", ".dayfile"}
+file_extensions_prefix = (".dos")
+def gather_info2(cif_file):
+    files = [str(p) for p in Path(f"./{cif_file.partition('.')[0]}").rglob("*") if p.is_file() and (p.suffix.lower() in file_extensions or p.suffix.lower().startswith(file_extensions_prefix))]
+    with open(f"download_{cif_file.partition('.')[0]}.txt", "w") as f:
+        for i in range(len(files)):
+            f.write(f"{files[i]}\n")
+    return
+
 if len(sys.argv) > 1:
     cif = sys.argv[1]
-    gather_info(cif)
+    gather_info2(cif)
 else:
     print("Usage: python download_info.py <cif_file>")
-
-# AI nonsense
-# To get the files with the extension that we want
-"""
-import os
-
-for root, dirs, files in os.walk("."):
-    for file in files:
-        if file.endswith(".py"):
-            print(os.path.abspath(os.path.join(root, file)))
-"""
-
-
-# To get from our file into their positions
-"""
-result = conn.run(
-    'find / -type f -name "*.py" 2>/dev/null',
-    hide=True
-)
-
-remote_paths = result.stdout.strip().splitlines()
-
-# Download them
-local_dir = "./downloaded_files"
-
-for remote_path in remote_paths:
-    remote_path = remote_path.strip()
-
-    if not remote_path:
-        continue
-
-    local_path = os.path.join(
-        local_dir,
-        remote_path.lstrip("/")
-    )
-
-    os.makedirs(os.path.dirname(local_path), exist_ok=True)
-
-    print(f"Downloading {remote_path} -> {local_path}")
-    conn.get(remote_path, local=local_path)
-    """
