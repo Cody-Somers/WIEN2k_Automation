@@ -1139,15 +1139,15 @@ EOM
         temp="${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
-            cp "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
+            mv "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
+            mv "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
-            cp "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
+            mv "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
+            mv "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
-            cp "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
+            mv "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
+            mv "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
 
 
@@ -1172,15 +1172,15 @@ EOM
         temp="${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
-            cp "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
+            mv "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
+            mv "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
-            cp "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
+            mv "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
+            mv "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            cp "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
-            cp "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
+            mv "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
+            mv "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
     
     printf "FINISHED ATOM %s \n\n" "${ATOM}"
@@ -1245,15 +1245,15 @@ EOM
 ${DOScols[$col]}
 EOM
     done
-    cp "${CASE_NAME}.int" "${EXPORT_DIR}/${CASE_NAME}.int_${CALL}"
+    mv "${CASE_NAME}.int" "${EXPORT_DIR}/${CASE_NAME}.int_${CALL}"
     if [ "$SPIN_POLAR" == "True" ]; then
         x tetra -up &>> "${EXPORT_DIR}/log.txt"
-        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+        for f in "$CASE_NAME".dos*; do mv "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
         x tetra -dn &>> "${EXPORT_DIR}/log.txt"
-        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+        for f in "$CASE_NAME".dos*; do mv "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
     else
         x tetra &>> "${EXPORT_DIR}/log.txt"
-        for f in "$CASE_NAME".dos*; do cp "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
+        for f in "$CASE_NAME".dos*; do mv "$f" "${EXPORT_DIR}/$f"_"$CALL"; done
     fi
 done
     """
