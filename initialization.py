@@ -10,7 +10,6 @@ from tempfile import mkstemp
 import traceback
 
 # TODO: Create a function that uses the built in init to see what WIEN2k recommends for input parameters
-# TODO: Create a function that checks for warnings and outputs them to the user
 # TODO: Figure how to replace gmax
 # TODO: Create a logbook that keeps track of what commands were sent, and which file name they were sent to.
     # With logbook we should write to the file "CASE #: Failed", then overwrite it afterwards if it succeeded
@@ -158,7 +157,7 @@ class Initialization:
                 self.create_job_file()              # Creates a job file that is later run by the program to submit to slurm
                 self.create_xspec_file()            # Creates xspec file that is used by run.job to calculate XAS/XES
                 self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
-                #self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
+                self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
             self.change_directory("../../")        # Return out of working directory.
 
     # Functions interacting with WIEN2k
@@ -259,7 +258,7 @@ class Initialization:
             new_MULT_line = re.sub(r"\d+", lambda m: " " + str(int(m.group()) - 1) if int(m.group()) > 1 else str(1), MULT_line[atom_position - 1][1], count=1)
         elif MULT_value > 1: # Default case where we need to replace the value
             new_MULT_line = re.sub(r"\d+", lambda m: str(int(m.group()) - 1) if int(m.group()) > 1 else str(1),MULT_line[atom_position - 1][1], count=1)
-        elif MULT_value == 1: # This is the case where it is already mult 1, so then we continue as normal without splitting an atom
+        elif MULT_value == 1: # This is the case where it is already mult 1, so we still have to move it to the end of the file for the rest to work properly.
             #TODO: Fix this so that it moves the atom to the end of the file.
             exit(1)
         else: # This should never be hit, means it found a negative or non-existent mult value
@@ -267,24 +266,18 @@ class Initialization:
 
         MULT_value = re.search(r"\d+", new_MULT_line).group()
         struct_lines[MULT_line[atom_position - 1][0]] = new_MULT_line
-        print(new_MULT_line)
-        print(MULT_value)
 
         #STEP 2: Take the last atom in the equivalent atoms and move it to a unique position
 
         NPT_line = [(num, line) for num, line in enumerate(struct_lines) if "NPT=" in line]
         temp_atom_coords = struct_lines[int(NPT_line[atom_position-1][0]) - 1 : int(NPT_line[atom_position-1][0]) + 4] # Gets the line before/after NPT to get the atom for movement
-        #TODO: At the end make sure to pop the data at the coordinate line. But after so not mess up the indexing
-        print("These are the copy past things" + str(temp_atom_coords))
 
         ATOM_line = [(num, line) for num, line in enumerate(struct_lines) if "ATOM" in line]
         padding_width = 8 - len(str(len(ATOM_line)+1)) # This is offset from start before : is reached in line
         right_side_coords = temp_atom_coords[0].split(":")[1] # Split to get just the right side
         new_ATOM_line = f"{'ATOM':<{padding_width}}{len(ATOM_line)+1}:{right_side_coords}" # Make a new line with increased atom number. Proper width of 8 between start and :
-        print(" This is the new line " + new_ATOM_line)
 
         SYMMETRY_line = [num for num, line in enumerate(struct_lines) if "NUMBER OF SYMMETRY OPERATIONS" in line] # This is where we insert the new atom
-        print("This is the line of the symmetry: " + str(SYMMETRY_line[0]))
 
         struct_lines.insert(int(SYMMETRY_line[0]),new_ATOM_line)
 
@@ -317,11 +310,7 @@ class Initialization:
         # Update the struct file with our changes
         with open(self.case+".struct", "w") as file:
             file.writelines(struct_lines)
-
-        print(f"NPT String found on lines: {NPT_line[1][0]}")
-        print(f"MULT String found on lines: {MULT_line[atom_position - 1]}")
-
-        # convert_p1_symmetry afterwards
+        # convert_p1_symmetry afterward
         return atom_position
 
     def remove_electron(self,occupation):
@@ -458,10 +447,10 @@ class Initialization:
             for edge in electron_config_edges: # Search if user input an edge described above
                 if edge in self.WIEN2k_inputs["corehole_elements"].keys(): # If edge is found
                     for element_index in range(len(self.WIEN2k_inputs["corehole_elements"][edge])): # For each of the elements that are specified by that edge
-                        print("These are the elements "+ str(self.WIEN2k_inputs["corehole_elements"][edge][element_index]) +" that go into edge " + edge)
+                        # print("These are the elements "+ str(self.WIEN2k_inputs["corehole_elements"][edge][element_index]) +" that go into edge " + edge)
                         if element in self.WIEN2k_inputs["corehole_elements"][edge][element_index]: # If the element is in our list of actual elements, then make a folder
                             for position in positions:
-                                new_folder = element + "_" + edge + "_atom" + str(position)
+                                new_folder = self.case + "_" + element + "_" + edge + "_atom" + str(position)
                                 os.makedirs(new_folder, exist_ok=True)
                                 shutil.copy(self.case + "_super.struct", new_folder + '/' + new_folder + ".struct")
                                 self.change_directory(new_folder) # Here is where we work with each structure folder and use the supercell
@@ -476,7 +465,7 @@ class Initialization:
                                 self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
                                 self.create_xspec_file(edge = edge, element = element)  # Creates xspec file that is used by run.job to calculate XAS/XES
                                 self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
-                                #self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
+                                self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
                                 self.change_directory("../") # Return back to original directory to get other core holes
         return
 
@@ -547,10 +536,10 @@ class Initialization:
             # Equation to roughly determine how many tasks a program should have TODO: Update equation as necessary
             # Based on the number of atoms and the rkmax value of the system.
             #ntasks_goal = int(1.2 ** float(self.rkmax) * int(self.number_of_atoms) ** 0.45 - 1.5)
-            ntasks_goal = int((1.2 ** float(self.rkmax)) * (int(self.number_of_atoms) ** 0.35) * (int(self.k_points) ** 0.20) - 15)
+            ntasks_goal = int((1.2 ** float(self.rkmax)) * (int(self.number_of_atoms) ** 0.45) * (int(self.k_points) ** 0.20) - 15)
             ntasks = 1
             self.slurm_options["--nodes"] = 1
-            print("original ntasks to calculate: " + str(ntasks_goal))
+            print("Original ntasks to calculate: " + str(ntasks_goal))
             # Figure out how many nodes are required to get the goal below the threshold of max cpu per node
             # Divides and then rounds up the goal until it is lower than max-ntasks-per-node
             ntasks_goal_per_node = int(-(-ntasks_goal // self.slurm_options["--nodes"]))
@@ -559,10 +548,8 @@ class Initialization:
                 ntasks_goal_per_node = int(-(-ntasks_goal // self.slurm_options["--nodes"]))
                 #print(-(-ntasks_goal // self.slurm_options["--nodes"]))
 
-            print("We want roughly this many nodes " + str(self.slurm_options["--nodes"]))
-            print("And our goal per node is " + str(ntasks_goal_per_node))
             factored_k_points = sorted(factors(int(self.k_points)))
-            print("factors of k-points: " + str(factored_k_points))
+            print("Factors of k-points: " + str(factored_k_points))
 
             # Find the number of requested nodes that is closest to a divisible number of k-points
             node_temp = 1
@@ -573,17 +560,14 @@ class Initialization:
                     else:
                         node_temp = factored_k_points[i + 1]
             self.slurm_options["--nodes"] = node_temp
-            print("So we should have this many nodes " + str(self.slurm_options["--nodes"]))
 
             # Update our goal of ntasks-per-node based oun our newly found nodes
             ntasks_goal_per_node = int(-(-ntasks_goal // self.slurm_options["--nodes"]))
-            print("And our updated goal per node is " + str(ntasks_goal_per_node))
 
             # Find the new number of k-points per node and the factors
             if int(self.k_points) % int(self.slurm_options["--nodes"]) != 0:
                 print("The selection algorithm messed up and the number of tasks is not perfect.")
             factored_k_points = sorted(factors(int(self.k_points) // int(self.slurm_options["--nodes"])))
-            print("New factors of k-points: " + str(factored_k_points))
 
             # Find the number of tasks that matches closest with our goal, but still a factor of k-points
             for i in range(len(factored_k_points) - 1):
@@ -593,7 +577,6 @@ class Initialization:
                     else:
                         ntasks = factored_k_points[i + 1]
             self.slurm_options["--ntasks-per-node"] = ntasks
-            print("And should have this many ntasks per node " + str(self.slurm_options["--ntasks-per-node"]))
 
             # Check if we are requesting more nodes that tasks-per-node. Means we have it backwards. (edge cases of limited k-point factors)
             if int(self.slurm_options["--ntasks-per-node"]) < int(self.slurm_options["--nodes"]) <= int(self.slurm_options["max-ntasks-per-node"]):
@@ -643,8 +626,8 @@ class Initialization:
             job.write(job_file_script_no_header())
 
         with open("run.job", "r") as job:
-            for i in range(20):
-                print(job.readline())
+            for i in range(15):
+                print(job.readline().strip())
 
     def create_xspec_file(self, edge = None, element = None):
         """
@@ -706,11 +689,11 @@ class Initialization:
             f.write('EXPORT_DIR="${CASE_NAME}_xspec"\n')
             f.write('# !atom! is the atom number\n')
             if self.WIEN2k_inputs["corehole_elements"] != {}:
-                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_ABS_CH"\n')
-                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_EMIS_CH"\n')
+                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_ABS_CH"\n')
+                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_EMIS_CH"\n')
             else:
-                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_ABS"\n')
-                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!atom!_!edge!_EMIS"\n')
+                f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_ABS"\n')
+                f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_EMIS"\n')
             f.write('BINDING_FILE="${CASE_NAME}_BEs"\n')
             f.write('FERMI_FILE="${CASE_NAME}_Fermi"\n')
             f.write('#####################################################\n')
@@ -1245,7 +1228,7 @@ EOM
 ${DOScols[$col]}
 EOM
     done
-    mv "${CASE_NAME}.int" "${EXPORT_DIR}/${CASE_NAME}.int_${CALL}"
+    cp "${CASE_NAME}.int" "${EXPORT_DIR}/${CASE_NAME}.int_${CALL}"
     if [ "$SPIN_POLAR" == "True" ]; then
         x tetra -up &>> "${EXPORT_DIR}/log.txt"
         for f in "$CASE_NAME".dos*; do mv "$f" "${EXPORT_DIR}/$f"_"$CALL"; done

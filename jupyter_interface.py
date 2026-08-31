@@ -19,16 +19,6 @@ import ast
 # Necessary python installs
 # pip install fabric
 
-# So the plan is....
-# We create a list of calculations and their folder that they should be uploaded into.
-# All calculations have a delete parameter. If it is, then delete folder
-# If it's a different command but no delete parameter and file overlaps then ask if want to delete on cluster
-# Check if folder number exists. If no, then go for it. If yes, then check defaults. This will have to be initializiation function.
-
-#TODO: Initialize the structure, and then download it, to validate that the structure is good.
-#TODO: Fix backslash for the windows. PATH????
-
-
 ###################################################################################################################
 """
 Updated Jan 8, 2026
@@ -54,9 +44,6 @@ download_info()
 ###################################################################################################################
 # Main Class
 
-# TODO: Change it so that it does all the value finding on the server, then sends a single file of parameters + the dos/xspec files.
-# TODO: Create a function that can upload the entire folder with the specifics that we want to the cluster
-
 class JupyterInterface:
     """
     An interface between a local jupyter notebook and a remote server running Wien2k.
@@ -66,8 +53,7 @@ class JupyterInterface:
         self.local_download_folder = None
         with open("JupyterCommands.py", "w") as file:
             pass
-        with open("logbook.txt", "a") as file:#TODO: Actually do something with logbook
-            pass
+
         self.working_directory = None
         self.server_name = None
         self.server_connection = None
@@ -302,6 +288,8 @@ class JupyterInterface:
                     # Go through all the paths in the file, create directory, then download
                     with open(f"download_{self.cif_file.partition('.')[0]}.txt", "r") as f:
                         for remote_path in f:
+                            remote_path = remote_path.rstrip('\n')
+                            print("Downloading: " + remote_path)
                             local_path = os.path.join("./",remote_path)
                             os.makedirs(os.path.dirname(local_path),exist_ok=True)
                             c.get(f"{self.working_directory}/{remote_path.strip()}",local_path)
@@ -367,7 +355,7 @@ class JupyterInterface:
                         c.get(f"{download_path}/foldernames.txt")
 
                         # On server check to see which files have been changed compared to the ones downloaded locally
-                        c.put("check_file_modified.sh", str(download_path)) #TODO: Replace this with internal to remove download of shell scripts
+                        c.put("check_file_modified.sh", str(download_path)) #TODO: Replace this with internal to remove download of shell scripts from Github
                         c.run('chmod +x check_file_modified.sh')
                         c.run('./check_file_modified.sh')
                         c.get(f"{download_path}/foldernames_updated.txt")
@@ -551,7 +539,6 @@ def make_new_working_folder(cif_file, storage_directory):
     -------
     A new folder properly named
     """
-    #TODO: Make it so that Corehole activities have a _CH modifier to the name
     cif_file_no_extension = Path(cif_file).stem # Remove the extension
     # Make the new folder with numerical name
     for i in range(0, 1000):

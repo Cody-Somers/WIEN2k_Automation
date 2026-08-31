@@ -17,11 +17,9 @@ required_info = {"case_name":None, "rkmax":None, "num_kpoints":None, "emin":None
 # Get the convergence using the analyis function in wien2k.
 
 def gather_info(cif_file):
-    download_folder = Path("DownloadFolder")
-    download_folder.mkdir(parents=True, exist_ok=True)
     file_storage = []
     foldername = Path(cif_file).stem
-    for folder in Path("./").glob(f"{foldername}*"): # This goes through all files that have the cif_file initial in the name
+    for folder in Path(f"./{foldername}/").rglob(f"{foldername}*"): # This goes through all files that have the cif_file initial in the name
         if folder.is_dir(): # Just ensures not trying to enter a file
             parameters = {"case_name": str(folder)} # Create a dictionary entry for every new folder. Put in list later
             for file in Path(folder).iterdir(): # Goes through all files in the folder. This is the main calculation folder with in1 etc.
@@ -33,7 +31,6 @@ def gather_info(cif_file):
                                 parameters["rkmax"] = float(f_lines[1].split()[0])  # Get the second line, first value, which is rkmax
                                 parameters["emin"] = float(f_lines[-1].split()[3])  # Last line, second value
                                 parameters["emax"] = float(f_lines[-1].split()[4])  # Last line, third value
-
                             #print(file)
                         case ".scf1":
                             #print(file)
@@ -55,28 +52,28 @@ def gather_info(cif_file):
                                 f_lines = f.readlines()
                                 for line in f_lines:
                                     if re.search("ec cc fc and str_conv 1 1 1 1",line):
-                                        parameters["converged"] = True
+                                        parameters["scf_converged"] = True
                             #print(file)
                 elif file.is_dir(): # If there is a folder inside the main directory it is the dos_export or xspec_export
                     for subfile in Path(file).iterdir(): # Go through all files in this subdirectory
                         if subfile.is_file():
                             match subfile.suffix:
                                 case ".txspec":
-                                    shutil.copy2(subfile, download_folder)
-                                    parameters["xspec"] = True
+                                    parameters["xspec_generated"] = True
                                     #print(subfile)
                                 case ".dos":
-                                    shutil.copy2(subfile, download_folder)
-                                    parameters["dos"] = True
+                                    parameters["dos_generated"] = True
                                     #print(subfile)
             file_storage.append(parameters)
     file_storage.sort(key=lambda x: x["case_name"]) # Sort the list of dictionaries based on the case_name
     # print(file_storage)
-    with open(f"{download_folder}/{foldername}_parameter_info.json", "w") as f:
+    with open(f"{foldername}/{foldername}_parameter_info.json", "w") as f:
         json.dump(file_storage, f, indent=4)
     # row name is the tag, and colmun name is the case_name. then fill in the rest.
 
-file_extensions = {".py", ".xspec", ".scfc", ".struct", ".in1", ".in1c", ".dayfile"}
+
+# Add extensions of files that you wish to download
+file_extensions = {".py", ".txspec", ".scfc", ".scf2", ".struct", ".in1", ".in1c", ".dayfile", ".json"}
 file_extensions_prefix = (".dos")
 def gather_info2(cif_file):
     files = [str(p) for p in Path(f"./{cif_file.partition('.')[0]}").rglob("*") if p.is_file() and (p.suffix.lower() in file_extensions or p.suffix.lower().startswith(file_extensions_prefix))]
@@ -85,8 +82,16 @@ def gather_info2(cif_file):
             f.write(f"{files[i]}\n")
     return
 
+def gather_info3(cif_file):
+    file_storage = []
+    foldername = Path(cif_file).stem
+    for path in Path(f"./{foldername}/").rglob(f"{foldername}*"):  # This goes through all files that have the cif_file initial in the name
+        print(path)
+
+
 if len(sys.argv) > 1:
     cif = sys.argv[1]
+    gather_info(cif)
     gather_info2(cif)
 else:
     print("Usage: python download_info.py <cif_file>")
