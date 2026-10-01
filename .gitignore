@@ -1,0 +1,13 @@
+*.scf*
+*.struct
+*.out
+*.txspec*
+*.dos*
+*.txt
+*.h5
+*.json
+*.dayfile
+*.cif
+*.pyc
+*Teak*
+JupyterCommands.py

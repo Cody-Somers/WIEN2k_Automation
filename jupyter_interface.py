@@ -15,6 +15,18 @@ import time # For testing purposes only
 import shutil
 import subprocess
 import ast
+import numpy as np
+from scipy.signal.windows import gaussian
+from scipy.signal import fftconvolve
+from scipy.ndimage import convolve1d
+
+from h5analysis.beamlines.REIXS import *
+from h5analysis.LoadData import *
+from h5analysis.config import h5Config
+
+## Load Bokeh for plotting
+from bokeh.io import output_notebook
+output_notebook(hide_banner=True)
 
 # Necessary python installs
 # pip install fabric
@@ -398,32 +410,149 @@ class JupyterInterface:
         An hdf5 file
         """
         # Just go through the parameters and create the dataset based on the name of each of the keys in the dictionary
-        with open(Path(storage_folder) / f"{Path(storage_folder).parent.name}_parameter_info.json", 'r') as f:
+        with open(Path(storage_folder) / f"{Path(storage_folder)}_parameter_info.json", 'r') as f:
             data_list = json.load(f)
             for i in range(len(data_list)):
                 # print(data_list[i])
                 case_name = data_list[i]["case_name"]
-                for key, value in data_list[i].items():
-                    self.create_dataset(f"{case_name}/parameters/{key}", data = value)
+                case_mne = case_name.split('/')[1]
+                #Remove the case name and only keep case number
+                if case_name.count('/') == 1:
+                    case_num = 'CASE_' + case_name.split('_')[1]
+                    for key, value in data_list[i].items():
+                        self.create_dataset(f"{case_num}/Base/{key}", data = value)
+                else:
+                    case_num = 'CASE_' + case_name.split('_')[1].split('/')[0]
+                    save_key = case_name.split('_')[-1]
+                    for key, value in data_list[i].items():
+                        self.create_dataset(f"{case_num}/{save_key}/{key}", data = value)
+
+                #Add Dos to the h5 file
+                #Read in all dos and xpec data to numpy arrays
+                for data_folder in Path(case_name).iterdir():
+                    if data_folder.is_dir():
+                        if str(data_folder).count('dos'):
+                            #This is the dos folder
+                            dos_opt = dict()
+                            for data_set in Path(data_folder).iterdir():
+                                if data_set.is_file() and str(data_set).count('ev'):
+                                    #Load file into number array
+                                    dos_mca = []
+                                    #Determine atom case
+                                    with open(data_set, 'r') as data_f:
+                                        next(data_f)
+                                        for dos_line in data_f:
+                                            if dos_line.startswith('# ENERGY'):  #Headers
+                                                dos_atom = []
+                                                dos_name = []
+                                                dos_header = dos_line.replace('# ENERGY', '0:Energy').split()
+                                                for i in dos_header:
+                                                    dos_atom.append(f"{int(i.split(':')[0]):03}")
+                                                    dos_name.append((i.split(':')[1]).replace('-',''))
+                                            elif dos_line.startswith('#'):
+                                                continue
+                                            else:
+                                                dos_mca.append(dos_line.strip(' ').strip('\n').replace('    ', ' ').replace('   ', ' ').replace('  ', ' ').split(' '))
+                                        for i in range(len(dos_name)):
+                                            if "000" in dos_atom[i]:
+                                                self.create_dataset(f"{case_num}/DOS/{dos_name[i]}", data = np.array(dos_mca, dtype = 'double').transpose()[i])  
+                                            else:
+                                                if dos_atom[i] not in dos_opt:
+                                                    dos_opt[str(dos_atom[i])] = []
+                                                self.create_dataset(f"{case_num}/DOS/{dos_name[i]}_{dos_atom[i]}", data = np.array(dos_mca, dtype = 'double').transpose()[i])
+                                                dos_opt[str(dos_atom[i])].append(dos_name[i])
+                            total_dos_opt = ''
+                            for i in dos_opt:
+                                #Turn the dictionary into a string
+                                atom_dos_opt = ''
+                                for j in dos_opt[i]:
+                                    atom_dos_opt += j + ' '
+                                total_dos_opt += f"{i:03}:{atom_dos_opt}"
+                            self.create_dataset(f"{case_num}/DOS/Options", data = total_dos_opt)
+
+  
+                        elif str(data_folder).count('xspec'):
+                            #This is the xspec folder
+                            xspec_list = dict() #List to keep track of edges
+                            for data_set in Path(data_folder).iterdir():
+                                if data_set.is_file():
+                                    #The name becomes the header
+                                    xspec_file_parse = str(data_set).split('.')[0].split('_')
+                                    xspec_type = xspec_file_parse[-1]
+                                    xspec_name = xspec_file_parse[-3] + '_' + f"{int(xspec_file_parse[-2]):03}"
+                                    atom_xspec = xspec_file_parse[-2]
+                                    edge_xspec = xspec_file_parse[-3]
+                                    #Load file into number array
+                                    if atom_xspec not in xspec_list:
+                                        xspec_list[atom_xspec] = []
+                                    if edge_xspec not in xspec_list[atom_xspec]:
+                                        xspec_list[atom_xspec].append(edge_xspec)
+                                        if edge_xspec.count('2P'):
+                                            xspec_list[atom_xspec].append("2PP")
+                                    xspec_mca = []
+                                    with open(data_set, 'r') as data_f:
+                                        next(data_f)
+                                        for xspec_line in data_f:
+                                            xspec_mca.append(xspec_line.strip(' ').strip('\n').replace('    ', ' ').replace('   ', ' ').replace('  ', ' ').split(' '))
+
+                                        self.create_dataset(f"{case_num}/XSPEC/{xspec_type}/Energy_{xspec_type}", data = np.array(xspec_mca, dtype = 'double').transpose()[0])    
+                                        self.create_dataset(f"{case_num}/XSPEC/{xspec_type}/{xspec_name}_{xspec_type}", data = np.array(xspec_mca, dtype = 'double').transpose()[1])
+                                        if xspec_name.count("2P"):
+                                            self.create_dataset(f"{case_num}/XSPEC/{xspec_type}/{xspec_name.replace('2P', '2PP')}_{xspec_type}", data = np.array(xspec_mca, dtype = 'double').transpose()[1])
+                            total_xspec_opt = ''
+                            for i in xspec_list:
+                                #Turn the dictionary into a string
+                                atom_xspec_opt = ''
+                                for j in xspec_list[i]:
+                                    atom_xspec_opt += j + ' '
+                                total_xspec_opt += f"{int(i):03}:{atom_xspec_opt}"
+                            self.create_dataset(f"{case_num}/XSPEC/Options", data = total_xspec_opt)
+
+                #After files are all parse, write binding energy
+                if case_name.count('/') == 1:
+                    with open(Path(case_name) / f"{Path(case_mne)}.scfc", 'r') as data_f:
+                        #Find atom in xspec_list and get energy for matching orbitals
+                        next(data_f)
+                        for scfc_line in data_f:
+                            if scfc_line.count('ATOM'):
+                                atom_read = str(int(scfc_line.split('.')[0]))
+                                continue
+                            for xspec_edge in xspec_list[atom_read]:
+                                if scfc_line.count(xspec_edge):
+                                    #Write binding energy
+                                    edge_binding = scfc_line.split('-')[1].split(' Ry')[0]
+                                    edge_label = scfc_line.split(':')[1].replace(' ', '_').replace('2PP', '2PP_')
+                                    self.create_dataset(f"{case_num}/XSPEC/{edge_label}", data = -float(edge_binding))
+                    with open(Path(case_name) / f"{Path(case_mne)}.scf2", 'r') as data_f:
+                        #Find atom in xspec_list and get energy for matching orbitals
+                        next(data_f)
+                        for scfc_line in data_f:
+                            if scfc_line.count(':FER'):
+                                fermi_engy = scfc_line.split()[-1]
+                                break
+                        self.create_dataset(f"{case_num}/XSPEC/fermi", data = float(fermi_engy))
+                    with open(Path(case_name) / f"{Path(case_mne)}.struct", 'r') as data_f:
+                        #Find atom in xspec_list and get energy for matching orbitals
+                        next(data_f)
+                        for struct_line in data_f:
+                            if struct_line.count('ATOM '):
+                                atom_name = f"{int(struct_line.split()[1].split(':')[0]):03}"
+                            elif struct_line.count('MULT='):
+                                atom_mult = struct_line.split('MULT=')[1].split()[0]
+                                self.create_dataset(f"{case_num}/XSPEC/mult_{atom_name}", data = atom_mult)
+                    
+            
 
     def print_h5_structure(self):
         """
         Prints the entire h5 structure to terminal
         """
-        try:
-            with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".hdf5"), 'r') as file:
-                # for name in file:
-                #    print(name)
-                def printname(name):
-                    print(name)
-                file.visit(printname)
-        except FileNotFoundError:
-            with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".h5"), 'r') as file:
-                # for name in file:
-                #    print(name)
-                def printname(name):
-                    print(name)
-                file.visit(printname)
+        with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".h5"), 'r') as file:
+            # for name in file:
+            #    print(name)
+            def printname(name):
+                print(name)
+            file.visit(printname)
 
     def create_dataset(self, dataset_name, **kwargs):
         """
@@ -439,7 +568,7 @@ class JupyterInterface:
         New dataset in hdf5 file
         """
         # Only creates a dataset of the information that is actually downloaded from the server. Needs to do that to convert to hdf5
-        with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".hdf5"), 'a') as h5_file: # Main file to store all info
+        with h5py.File(Path(self.storage_directory) / Path(self.cif_file).with_suffix(".h5"), 'a') as h5_file: # Main file to store all info
             if dataset_name in h5_file.keys():
                 del h5_file[dataset_name]
                 h5_file.create_dataset(dataset_name, **kwargs)
@@ -577,3 +706,217 @@ grp = f.create_group('Cif_002')
 """
 
 
+#Configuration for loading data
+WIEN2k=h5Config()
+WIEN2k.key("CASE_{case:03d}",'case')
+WIEN2k.sca_folder('XSPEC/ABS')
+WIEN2k.sca_folder('XSPEC/EMIS')
+WIEN2k.sca_folder('DOS')
+
+#Classes for plotting DOS, including broadening for better visualization
+class DOSLoader(Load1d):
+
+    def load(self,config,filename,*args, pdos=[], gauss = 0.05,**kwargs,):
+            #Count loads
+            for k in args:
+                j = len(self.data)
+                for i in pdos:
+                    pdos_case = i.split(':')[1] + '_' + i.split(':')[0]
+                    sigma = gauss
+                    Load1d.load(self,config,filename, 'Energy', pdos_case, k, **kwargs)
+                    if sigma:
+                        #Broaden the data
+                        new_x = np.linspace(self.data[j][k].x_stream.min(), self.data[j][k].x_stream.max(), len(self.data[j][k].x_stream))
+                        new_y = new_x
+                        new_xx, new_yy = np.meshgrid(new_x,new_y)
+                        new_z = 1/(sigma* np.sqrt(2 * np.pi)) * np.exp(-0.5 * ((new_xx - new_yy)/sigma) ** 2)
+                        new_data = np.matmul(self.data[j][k].y_stream, new_z)
+
+                        #normalize data
+                        self.data[j][k].y_stream = new_data/np.sum(new_data)*np.sum(self.data[j][k].y_stream)
+                        j += 1
+
+
+    def plot(self,linewidth=2,xlabel='Energy [eV]',ylabel='PDOS [states/ev-atom]',ylabel_right='PDOS [states/ev-atom]',plot_width=900,plot_height=600,**kwargs):
+            """
+            Plot all data assosciated with class instance/object.
+
+            Parameters
+            ----------
+            linewidth : int,optional
+            title : string,optional
+            xlabel : string,optional
+            ylabel : string,optional
+            ylabel_right : string,optional
+            plot_height : int,optional
+            plot_width : int,optional
+            norm: boolean,optional
+                Normalized plot output to [0,1]
+            waterfall: float
+                Normalizes plot output to [0,1] and applies offset specified
+            kwargs
+                all bokeh figure key-word arguments
+            """
+            Load1d.plot(self,linewidth=linewidth,xlabel=xlabel,ylabel=ylabel,ylabel_right=ylabel_right,plot_width=plot_width,plot_height=plot_height,**kwargs)
+
+class XSPECLoader(Load1d):
+    def load(self,config,filename, *args, type = None, edges = [], sum_spec = False, stretch = 1, beam_resol = None, core_life = None, life_scale = None, disorder = None, self_absorb = 0, **kwargs):
+        #Assume that for sensible calculation the lenght and ranges of all spectra are the same.
+        #We xan use the same broadening matrix for all
+        sigma = np.array([])
+        gamma = np.array([])
+        spread = None
+        Temp_XSPEC = Load1d()
+        #Assume spacing is uniform
+        space_energy = 0
+        multiplicity_atom = dict()
+        max_energy = 99999999
+        min_energy = -99999999
+        for k in args:
+            k_start = k
+            if sum_spec:
+                j = 0
+            else:
+                j = len(self.data)
+            j_start = j
+            Fermi = 'XSPEC/fermi'
+            Fermi_Engy = LoadBeamline()
+            Fermi_Engy.load(config,filename,Fermi)
+            for i in edges:
+                #Load core binding energy
+                Core_Elec = 'XSPEC/' + i.split(':')[2] + '_' + i.split(':')[1]
+                Core_Engy = LoadBeamline()
+                Core_Engy.load(config, filename, Core_Elec)
+                #Load multiplicty
+                mult_atom = 'XSPEC/mult_' + i.split(':')[1]
+                Atom_Mult = LoadBeamline()
+                Atom_Mult.load(config, filename, mult_atom)
+                if i.count('2PP'):
+                    multiplicity_atom[str(k)+str(j)] = Atom_Mult.data[0][0].y_stream[k]/3
+                elif i.count('2P'):
+                    multiplicity_atom[str(k)+str(j)] = Atom_Mult.data[0][0].y_stream[k]*2/3
+                else:
+                    multiplicity_atom[str(k)+str(j)] = Atom_Mult.data[0][0].y_stream[k]
+                if i.split(':')[0].count(str(k)):
+                    xspec_case = i.split(':')[2] + '_' + i.split(':')[1] + '_' + type
+                else:
+                    continue
+
+                #Load at least one spectra
+                if j == j_start:
+                    Load1d.load(self,config,filename, 'Energy_' + type, xspec_case, k, **kwargs)
+                    first_load = True
+                    #Make new energy scale
+                    temp_x = self.data[len(self.data)-1][k].x_stream*stretch
+                    #Make a new uniform energy scale
+                    #Make linespaces for broadening
+                    new_x = np.linspace(temp_x.min(), temp_x.max(), len(temp_x))
+                    new_y = new_x
+                    new_xx, new_yy = np.meshgrid(new_x,new_y)
+                    new_z = np.identity(len(self.data[len(self.data)-1][k].x_stream))
+                    
+                if core_life != None and life_scale != None and not np.size(gamma):
+                    gamma = core_life+life_scale/100*(new_yy**2)
+                    temp_z = 1/np.pi*(gamma/((new_xx-new_yy)**2 + gamma**2))
+                    new_z = np.matmul(temp_z, new_z)                                                 
+
+                if beam_resol != None and not np.size(sigma):
+                    sigma = beam_resol*(Core_Engy.data[0][0].y_stream[k]*(-13.6) + Fermi_Engy.data[0][0].y_stream[k]*(13.6))/(new_yy+Core_Engy.data[0][0].y_stream[k]*(-13.6) + Fermi_Engy.data[0][0].y_stream[k]*(13.6))
+                    temp_z = 1/(sigma*np.sqrt(2*np.pi))*np.exp(-0.5*((new_xx - new_yy)/sigma) ** 2)
+                    if type == 'ABS':
+                        new_z = new_z.transpose()
+                    new_z = np.matmul(temp_z, new_z)
+
+                if disorder != None and spread != None:
+                    spread = disorder
+                    temp_z = 1/(spread*np.sqrt(2*np.pi))*np.exp(-0.5*((new_xx - new_yy)/spread) ** 2)
+                    new_z = np.matmul(temp_z, new_z)
+
+                if sum_spec:
+                    Temp_XSPEC.load(config,filename, 'Energy_'+ type, xspec_case, k, **kwargs)
+                    #Replace energy scale
+                    Temp_XSPEC.data[j][k].y_stream = np.interp(new_x, Temp_XSPEC.data[j][k].x_stream*stretch,Temp_XSPEC.data[j][k].y_stream)
+                    Temp_XSPEC.data[j][k].x_stream = new_x*1
+                    #Broaden with spectrometer resolution
+                    new_data = np.matmul(Temp_XSPEC.data[j][k].y_stream, new_z)
+                    Temp_XSPEC.data[j][k].y_stream = new_data/np.sum(new_data)*np.sum(Temp_XSPEC.data[j][k].y_stream)
+
+                    if self_absorb:
+                        Temp_XSPEC.data[j][k].y_stream = Temp_XSPEC.data[j][k].y_stream/(Temp_XSPEC.data[j][k].y_stream+self_absorb*Temp_XSPEC.data[j][k].y_stream.max())
+                    #Shift data
+                    Temp_XSPEC.data[j][k].x_stream += Core_Engy.data[0][0].y_stream[k]*(-13.6) + Fermi_Engy.data[0][0].y_stream[k]*(13.6)
+                    if Temp_XSPEC.data[j][k].x_stream.min() > min_energy:
+                        min_energy = round(Temp_XSPEC.data[j][k].x_stream.min(), 2)
+                    if Temp_XSPEC.data[j][k].x_stream.max() < max_energy:
+                        max_energy = round(Temp_XSPEC.data[j][k].x_stream.max(),2)
+                    if (Temp_XSPEC.data[j][k].x_stream[1] - Temp_XSPEC.data[j][k].x_stream[0]) > space_energy:
+                        space_energy = round(Temp_XSPEC.data[j][k].x_stream[1] - Temp_XSPEC.data[j][k].x_stream[0],2)
+                    #Scale data
+                    Temp_XSPEC.data[j][k].y_stream = Temp_XSPEC.data[j][k].y_stream*multiplicity_atom[str(k)+str(j)]
+                
+                else:
+                    if j != j_start:
+                        Load1d.load(self,config,filename, 'Energy_'+ type, xspec_case, k, **kwargs)
+                    #Replace energy scale
+                    self.data[j][k].y_stream = np.interp(new_x, self.data[j][k].x_stream*stretch,self.data[j][k].y_stream)
+                    self.data[j][k].x_stream = new_x*1
+                    #Broaden with spectrometer resolution
+                    new_data = np.matmul(self.data[j][k].y_stream, new_z)
+                    self.data[j][k].y_stream = new_data/np.sum(new_data)*np.sum(self.data[j][k].y_stream)
+
+                    if self_absorb:
+                        self.data[j][k].y_stream = self.data[j][k].y_stream/(self.data[j][k].y_stream+self_absorb*self.data[j][k].y_stream.max())
+                    #Shift data
+                    self.data[j][k].x_stream += Core_Engy.data[0][0].y_stream[k]*(-13.6) + Fermi_Engy.data[0][0].y_stream[k]*(13.6)
+                    if self.data[j][k].x_stream.min() > min_energy:
+                        min_energy = round(self.data[j][k].x_stream.min(), 2)
+                    if self.data[j][k].x_stream.max() < max_energy:
+                        max_energy = round(self.data[j][k].x_stream.max(),2)
+                    if (self.data[j][k].x_stream[1] - self.data[j][k].x_stream[0]) > space_energy:
+                        space_energy = round(self.data[j][k].x_stream[1] - self.data[j][k].x_stream[0],2)
+                    #Scale data
+                    self.data[j][k].y_stream = self.data[j][k].y_stream*multiplicity_atom[str(k)+str(j)]
+                j += 1
+                j_end = j
+
+        #Sum of specfied
+        if sum_spec:
+            #Create added spectra by making dummy spectra
+            for k in args:
+                j = j_start
+                while j < j_end:
+                    #Max energy scale
+                    new_x = np.linspace(min_energy, max_energy, round((max_energy-min_energy)/space_energy))
+                    new_y = np.interp(new_x, Temp_XSPEC.data[j][k].x_stream, Temp_XSPEC.data[j][k].y_stream)
+                    Temp_XSPEC.data[j][k].x_stream = new_x
+                    Temp_XSPEC.data[j][k].y_stream = new_y
+                    if first_load == True:
+                        first_load = False
+                        self.data[len(self.data)-1][k_start].x_stream = Temp_XSPEC.data[j][k].x_stream
+                        self.data[len(self.data)-1][k_start].y_stream = Temp_XSPEC.data[j][k].y_stream
+                    if first_load == False:
+                        self.data[len(self.data)-1][k_start].y_stream += Temp_XSPEC.data[j][k].y_stream
+                    j += 1
+
+
+    def plot(self,linewidth=2,xlabel='Energy [eV]',ylabel='Intensity [Arb Units]',ylabel_right='Intensity [Arb Units]',plot_width=900,plot_height=600,**kwargs):
+                """
+                Plot all data assosciated with class instance/object.
+    
+                Parameters
+                ----------
+                linewidth : int,optional
+                title : string,optional
+                xlabel : string,optional
+                ylabel : string,optional
+                ylabel_right : string,optional
+                plot_height : int,optional
+                plot_width : int,optional
+                norm: boolean,optional
+                    Normalized plot output to [0,1]
+                waterfall: float
+                    Normalizes plot output to [0,1] and applies offset specified
+                kwargs
+                    all bokeh figure key-word arguments
+                """
+                Load1d.plot(self,linewidth=linewidth,xlabel=xlabel,ylabel=ylabel,ylabel_right=ylabel_right,plot_width=plot_width,plot_height=plot_height,**kwargs)

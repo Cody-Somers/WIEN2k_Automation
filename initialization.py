@@ -87,14 +87,14 @@ class Initialization:
 
         # See slurm website for more info on these parameters
         # https://slurm.schedmd.com/sbatch.html
-        self.slurm_options = {"--job-name":None, "--mail-user":None, "--mail_type":None, "--account":None, "--partition":None,
+        self.slurm_options = {"--job-name":None, "--mail-user":None, "--mail-type":None, "--account":None, "--partition":None,
                               "--nodes":None, "--ntasks-per-node":None, "--mem":None, "--time":None,
                               "max-ntasks-per-node":32, "max-mem-per-cpu":3.9, "misc":[]}
 
         self.job_options = {"xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
 
         self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "corehole_amount": 1,
-                              "e_range": (-10.0, 4), "xspec_elements": {},
+                              "e_range": (-10.0, 2.5, 4.0), "xspec_elements": {},
                               "accept_spacegroup":False,
                               "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
                               "split":0, "int1":0.5, "int2":0.5,
@@ -339,12 +339,25 @@ class Initialization:
         # Update case.in1_st to increase energy range
         # TODO: Monitor if this has a significant impact on computation time
             # If yes then do it after convergence and rerun scf cycle again with increased energy range. lapw1 and lapw2 -qtl
+        try:
+            self.run_terminal_command('cp ' + self.case + '.in1 ' + self.case + '.in1_xspec' )
+        except:
+            self.run_terminal_command('cp ' + self.case + '.in1c ' + self.case + '.in1c_xspec' )
+
         default_energy = "4   -9.0       1.5"
         replace_energy = f"4   {self.WIEN2k_inputs['e_range'][0]}       {self.WIEN2k_inputs['e_range'][1]}"
+        final_energy = f"4   {self.WIEN2k_inputs['e_range'][0]}       {self.WIEN2k_inputs['e_range'][2]}"
+
         try:
             replace(self.case + ".in1", default_energy, replace_energy)
         except:
             replace(self.case + ".in1c", default_energy, replace_energy)
+
+        try:
+            replace(self.case + ".in1_xspec", default_energy, final_energy)
+        except:
+            replace(self.case + ".in1c_xspec", default_energy, final_energy)
+
 
     def prepare_input_files(self):
         # This is the prepare input files button from Wien2k
@@ -622,7 +635,8 @@ class Initialization:
                 job.write('scf_type="Basic"\n')
             job.write(f'xspec="{self.job_options["xspec"]}"\n')
             job.write(f'resubmit="{self.job_options["resubmit"]}"\n')
-            job.write(f'export SCRATCH {self.job_options["scratch"]}\n')
+            job.write(f'export SCRATCH={self.job_options["scratch"]}\n')
+            job.write(f'CASE_NAME="{self.case}"\n')
             job.write(job_file_script_no_header())
 
         with open("run.job", "r") as job:
@@ -958,7 +972,27 @@ dos_calculation () {
 
 basic_xspec () {
   # Necessary to do x xspec
-  # x lapw1 -p
+  if [ -f "$CASE_NAME.in1" ]; then
+    #Determine the length the in1 file and replace only the last line
+    in1_len=`wc -l < "$CASE_NAME.in1"`
+    #Copy the current in1 file to in1_old
+    cp $CASE_NAME.in1 $CASE_NAME.in1_old
+    #Move everything but the last line to the current file
+    sed ''$in1_len'd' $CASE_NAME.in1_old > $CASE_NAME.in1
+    #Append the last line from the .in1_xspec
+    sed -n ''$in1_len'p' $CASE_NAME.in1_xspec >> $CASE_NAME.in1
+  elif [ -f "$CASE_NAME.in1c" ]; then
+    #Determine the length the in1 file and replace only the last line
+    in1_len=`wc -l < "$CASE_NAME.in1c"`
+    #Copy the current in1 file to in1c_old
+    cp $CASE_NAME.in1c $CASE_NAME.in1c_old
+    #Move everything but the last line to the current file
+    sed ''$in1_len'd' $CASE_NAME.in1c_old > $CASE_NAME.in1c
+    #Append the last line from the .in1_xspec
+    sed -n ''$in1_len'p' $CASE_NAME.in1c_xspec >> $CASE_NAME.in1c
+  fi
+
+  x lapw1 -p
   x lapw2 -p -qtl
   # Calculate xspec files
   chmod +x xspec_export.sh
@@ -1034,6 +1068,8 @@ run_SCF() {
   # Checks if it has reached convergence, then calculates the xspec files (see other script)
   check_convergence
   if [[ "$converged" == "True" && "$xspec" == "True" ]]; then
+    #Save calculation
+    save_lapw -d "${CASE_NAME}_Save"
     choose_xspec_type
     dos_calculation
   fi
@@ -1122,14 +1158,11 @@ EOM
         temp="${EXPORT_DIR}/${EMIS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
             mv "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
             mv "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
             mv "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
 
@@ -1155,14 +1188,11 @@ EOM
         temp="${EXPORT_DIR}/${ABS_FILE_TEMPLATE/!atom!/$ATOM}"
         if [ "${SPIN_POLAR}" == "True" ]; then
             x xspec -up &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspecup" "${temp/!edge!/$ORBITAL}.xspecup"
             mv "${CASE_NAME}.txspecup" "${temp/!edge!/$ORBITAL}.txspecup"
             x xspec -dn &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspecdn" "${temp/!edge!/$ORBITAL}.xspecdn"
             mv "${CASE_NAME}.txspecdn" "${temp/!edge!/$ORBITAL}.txspecdn"
         else
             x xspec &>> "${EXPORT_DIR}/log.txt"
-            mv "${CASE_NAME}.xspec" "${temp/!edge!/$ORBITAL}.xspec"
             mv "${CASE_NAME}.txspec" "${temp/!edge!/$ORBITAL}.txspec"
         fi
     
