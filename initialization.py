@@ -93,7 +93,7 @@ class Initialization:
 
         self.job_options = {"xspec":True,"resubmit":False,"scratch":"$SCRATCH"}
 
-        self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_elements": {}, "corehole_amount": 1,
+        self.WIEN2k_inputs = {"cif_file":"", "supercell": [], "position_shift": [0,0,0], "corehole_element": (), "corehole_amount": 1,
                               "e_range": (-10.0, 2.5, 4.0), "xspec_elements": {},
                               "accept_spacegroup":False,
                               "abs_range":(-10, 50),"emis_range":(-50, 10),"abs_delta":0.01,"emis_delta":0.01,
@@ -117,7 +117,6 @@ class Initialization:
         self.encoding_type = None # Does this need user input?
         self.errors = None # Does this need user input?
         # From get_parameters function
-        self.number_of_atoms = None
         self.k_points = None
         self.case = get_current_folder_name()
         self.complex_calc = False
@@ -141,7 +140,7 @@ class Initialization:
             self.change_directory(self.workflow_parameters["folder_name"])
             # self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm #TODO: FIX and turn back on
             self.submit_slurm_job()
-            self.change_directory("../")
+            self.change_directory("../../")
         else:
             self.change_directory(self.make_new_working_folder()) # Change into working directory (Case_000)
             self.convert_cif_to_struct()        # Uses WIEN2k to convert input cif file to a .struct
@@ -151,7 +150,7 @@ class Initialization:
             self.change_energy()
             print(self.get_atomic_species())
             # TODO: Have the option, where if no corehole elements are chosen then we run the ground state as normal.
-            if self.WIEN2k_inputs["corehole_elements"] != {} and self.WIEN2k_inputs["supercell"] != []: # Up to this point we initialize the structure to get it in the right parameters etc.
+            if self.WIEN2k_inputs["corehole_element"] != () and self.WIEN2k_inputs["supercell"] != []: # Up to this point we initialize the structure to get it in the right parameters etc.
                 self.initialize_structure_core_hole() # Creates supercell and then sends it off core holes of each of the elements listed
             else: # Process for regular calculations. The corehole takes in different folder name inputs.
                 self.create_job_file()              # Creates a job file that is later run by the program to submit to slurm
@@ -159,6 +158,7 @@ class Initialization:
                 self.create_dos_file()              # Crease a dos calculation file that is used by run.job to calculate Density of States
                 self.submit_slurm_job()            # This will submit run.job to slurm scheduler TODO: Turn this back on
             self.change_directory("../../")        # Return out of working directory.
+            # TODO: Put here a readout to a file, the 'initialization' parameter that contains the output log to the terminal.
 
     # Functions interacting with WIEN2k
     def convert_cif_to_struct(self):
@@ -399,8 +399,6 @@ class Initialization:
                 self.gmax = line.split()[-1]
             elif "k-points generated" in line:
                 self.k_points = line.split()[0] # This is k-mesh generated lattice
-            elif "Atoms found:" in line:
-                self.number_of_atoms = line.split()[0]
 
     def initialize_structure_auto(self):
         """
@@ -454,32 +452,30 @@ class Initialization:
                                  "2S": "2,-1,2               ( N,KAPPA,OCCUP)",
                                  "2P*":"2, 1,2               ( N,KAPPA,OCCUP)",
                                  "2P": "2,-2,4               ( N,KAPPA,OCCUP)",
+                                 "3S": "3,-1,2               ( N,KAPPA,OCCUP)",
+                                 "3P*":"3, 1,2               ( N,KAPPA,OCCUP)",
+                                 "3P": "3,-2,4               ( N,KAPPA,OCCUP)",
+                                 "3D*":"3, 2,4               ( N,KAPPA,OCCUP)",
+                                 "3D": "3,-3,6               ( N,KAPPA,OCCUP)"
                                  } # TODO: Update this to be the full range
         # This search is looking through the unit cell, not the supercell.
-        for element, positions in self.get_atomic_species().items(): # Go through structure and find the elements, and their positions.
-            for edge in electron_config_edges: # Search if user input an edge described above
-                if edge in self.WIEN2k_inputs["corehole_elements"].keys(): # If edge is found
-                    for element_index in range(len(self.WIEN2k_inputs["corehole_elements"][edge])): # For each of the elements that are specified by that edge
-                        # print("These are the elements "+ str(self.WIEN2k_inputs["corehole_elements"][edge][element_index]) +" that go into edge " + edge)
-                        if element in self.WIEN2k_inputs["corehole_elements"][edge][element_index]: # If the element is in our list of actual elements, then make a folder
-                            for position in positions:
-                                new_folder = self.case + "_" + element + "_" + edge + "_atom" + str(position)
-                                os.makedirs(new_folder, exist_ok=True)
-                                shutil.copy(self.case + "_super.struct", new_folder + '/' + new_folder + ".struct")
-                                self.change_directory(new_folder) # Here is where we work with each structure folder and use the supercell
-                                self.case = new_folder
-                                self.slurm_options["--job-name"] = self.case
-                                self.separate_atom(position) # This removes the atom from its original position and moves to end of file
-                                self.convert_p1_symmetry() # Accepts the found space ground and symmetry. May cause issues if the unit cell is reduced
-                                self.initialize_structure_auto() # This creates all the files needed for us to edit, with the user parameters specified
-                                self.remove_electron(electron_config_edges[edge]) # Remove an electron that matches the occupation found in the orbitals above
-                                self.add_background_charge() # Remove electron from background charge
-                                self.change_energy() # Expand the range for the xspec calculations
-                                self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
-                                self.create_xspec_file(edge = edge, element = element)  # Creates xspec file that is used by run.job to calculate XAS/XES
-                                self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
-                                self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
-                                self.change_directory("../") # Return back to original directory to get other core holes
+        print("We make it here")
+        for edge in electron_config_edges: # Search if user input an edge described above
+            if edge in self.WIEN2k_inputs["corehole_element"][0]: # If edge is found
+                shutil.copy(self.case + "_super.struct", self.case + ".struct")
+                print("Do we make it here")
+                self.separate_atom(self.WIEN2k_inputs["corehole_element"][1]) # This removes the atom from its original position and moves to end of file
+                print("How about here")
+                self.convert_p1_symmetry() # Accepts the found space ground and symmetry. May cause issues if the unit cell is reduced
+                self.run_terminal_command(f"rm {self.case + '.inst'}")
+                self.initialize_structure_auto() # This creates all the files needed for us to edit, with the user parameters specified
+                self.remove_electron(electron_config_edges[edge]) # Remove an electron that matches the occupation found in the orbitals above
+                self.add_background_charge() # Remove electron from background charge
+                self.change_energy() # Expand the range for the xspec calculations
+                self.create_job_file()  # Creates a job file that is later run by the program to submit to slurm
+                self.create_xspec_file(edge = edge)  # Creates xspec file that is used by run.job to calculate XAS/XES
+                self.create_dos_file()  # Crease a dos calculation file that is used by run.job to calculate Density of States
+                self.submit_slurm_job()  # This will submit run.job to slurm scheduler TODO: Turn this back on
         return
 
     ###################################################################################################################
@@ -492,18 +488,19 @@ class Initialization:
         Returns
         -------
         A dictionary containing all the atomic species and their position in WIEN2k
+        A counter denouting the total number of atoms
         """
         # Search through terminal output and get the first two characters from lines with 'NPT=' and store in file
         self.run_terminal_command(f'grep "NPT=" {self.case}.struct | cut -c 1-2 > {self.case}.atomic_species')
         # Create empty dictionary and counter so we know which WIEN2k site in the list we are on
         atomic_species = {}
-        counter = 1
+        counter = 0
         with open(self.case + ".atomic_species", "r") as file:
             for line in file:
+                counter += 1
                 # For each site, if element doesn't exist then make new list in dictionary, otherwise append current site position
                 atomic_species.setdefault(line.split()[0],[]).append(counter)
-                counter += 1
-        return atomic_species
+        return atomic_species, counter
 
     def create_dos_file(self):
         """
@@ -549,7 +546,8 @@ class Initialization:
             # Equation to roughly determine how many tasks a program should have TODO: Update equation as necessary
             # Based on the number of atoms and the rkmax value of the system.
             #ntasks_goal = int(1.2 ** float(self.rkmax) * int(self.number_of_atoms) ** 0.45 - 1.5)
-            ntasks_goal = int((1.2 ** float(self.rkmax)) * (int(self.number_of_atoms) ** 0.45) * (int(self.k_points) ** 0.20) - 15)
+            _, number_of_atoms = self.get_atomic_species()
+            ntasks_goal = int((1.2 ** float(self.rkmax)) * (int(number_of_atoms) ** 0.45) * (int(self.k_points) ** 0.20) - 15)
             ntasks = 1
             self.slurm_options["--nodes"] = 1
             print("Original ntasks to calculate: " + str(ntasks_goal))
@@ -643,7 +641,7 @@ class Initialization:
             for i in range(15):
                 print(job.readline().strip())
 
-    def create_xspec_file(self, edge = None, element = None):
+    def create_xspec_file(self, edge = None):
         """
         Creates a .sh script that will be run to generate the x-ray spectra after job submission completes successfully.
 
@@ -662,12 +660,12 @@ class Initialization:
                 f.write('SPIN_POLAR="False"\n')
 
             # KEY is the orbital, 1s, 2p etc. VALUE is the element C, N, O etc.
-            atomic_species = self.get_atomic_species()
+            atomic_species,number_of_atoms = self.get_atomic_species()
             # For the orbital 1s, get all atom elements
             not_present = ""
 
-            if edge is not None and element is not None: # Case where we only want a single xspec that contains the corehole
-                atoms = f"ATOMS_{edge}=({atomic_species[element][-1]} )" # Gets last atom number of that specified element, for the specified edge
+            if edge is not None:
+                atoms = f"ATOMS_{edge}=({number_of_atoms} )" # Gets last atom number in the structure
                 f.write(f"{atoms}\n")
             else: # This is the case with no corehole calcs
                 for orbital, atom_list in self.WIEN2k_inputs["xspec_elements"].items():
@@ -702,7 +700,7 @@ class Initialization:
             f.write('# File naming\n')
             f.write('EXPORT_DIR="${CASE_NAME}_xspec"\n')
             f.write('# !atom! is the atom number\n')
-            if self.WIEN2k_inputs["corehole_elements"] != {}:
+            if self.WIEN2k_inputs["corehole_element"] != ():
                 f.write('ABS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_ABS_CH"\n')
                 f.write('EMIS_FILE_TEMPLATE="${CASE_NAME}_!edge!_!atom!_EMIS_CH"\n')
             else:
